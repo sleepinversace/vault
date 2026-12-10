@@ -135,59 +135,131 @@ export function createGraph(canvas, { onOpen }) {
   }
   const bez = (a, c, b, t) => (1 - t) * (1 - t) * a + 2 * (1 - t) * t * c + t * t * b;
 
+  // Background: a deep gradient, colour clouds behind each folder, and twinkling stars in two depths.
+  const stars = Array.from({ length: 220 }, () => ({
+    x: Math.random(), y: Math.random(), z: Math.random() < 0.7 ? 0.15 : 0.4,
+    s: 0.4 + Math.random() * 1.1, ph: Math.random() * 7, sp: 0.4 + Math.random() * 1.4,
+  }));
+  const clouds = new Map();
+  function cloud(color) {
+    if (clouds.has(color)) return clouds.get(color);
+    const s = document.createElement('canvas'); s.width = s.height = 256;
+    const g = s.getContext('2d');
+    const grd = g.createRadialGradient(128, 128, 0, 128, 128, 128);
+    grd.addColorStop(0, color + '30'); grd.addColorStop(0.5, color + '10'); grd.addColorStop(1, color + '00');
+    g.fillStyle = grd; g.fillRect(0, 0, 256, 256);
+    clouds.set(color, s); return s;
+  }
+
+  function backdrop(now, dark) {
+    const core = css('--graph-core') || '#171B2C', edge = css('--graph-bg') || '#07080B';
+    const g = ctx.createRadialGradient(W / 2, H * 0.45, 0, W / 2, H * 0.45, Math.hypot(W, H) * 0.62);
+    g.addColorStop(0, core); g.addColorStop(1, edge);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+
+    // folder clouds, slowly breathing
+    const groups = new Map();
+    for (const n of nodes) {
+      if (n.isTag) continue;
+      const k = groups.get(n.group) || { x: 0, y: 0, c: 0, color: n.color, n: [] };
+      k.x += n.x; k.y += n.y; k.c++; k.n.push(n); groups.set(n.group, k);
+    }
+    ctx.globalCompositeOperation = dark ? 'screen' : 'source-over';
+    let i = 0;
+    for (const k of groups.values()) {
+      const cx = k.x / k.c, cy = k.y / k.c;
+      let spread = 0; for (const n of k.n) spread = Math.max(spread, Math.hypot(n.x - cx, n.y - cy));
+      const p = toScreen(cx, cy);
+      const breathe = reduced ? 1 : 1 + 0.08 * Math.sin(now / 2600 + i * 1.7);
+      const r = (spread + 110) * cam.k * 1.5 * breathe;
+      ctx.globalAlpha = dark ? 0.7 : 0.45;
+      ctx.drawImage(cloud(k.color), p.x - r, p.y - r, r * 2, r * 2);
+      i++;
+    }
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+
+    // stars (parallax with the camera, gentle twinkle)
+    ctx.fillStyle = dark ? '#ffffff' : '#6b5a3c';
+    for (const s of stars) {
+      const x = ((s.x * W - cam.x * cam.k * s.z) % W + W) % W;
+      const y = ((s.y * H - cam.y * cam.k * s.z) % H + H) % H;
+      const tw = reduced ? 0.6 : 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(now / 1000 * s.sp + s.ph));
+      ctx.globalAlpha = tw * (dark ? (s.z > 0.3 ? 0.55 : 0.3) : 0.18);
+      ctx.beginPath(); ctx.arc(x, y, s.s * (s.z > 0.3 ? 1.2 : 0.8), 0, 7); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // soft vignette keeps the edges calm
+    const v = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.hypot(W, H) * 0.6);
+    v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, dark ? 'rgba(0,0,0,0.45)' : 'rgba(120,90,40,0.10)');
+    ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
+  }
+
   function draw(now) {
     const dark = document.documentElement.dataset.theme === 'dark' ||
       (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
-    const bg = css('--graph-bg') || '#1a1917', fg = css('--text') || '#eee';
+    const bg = css('--graph-core') || '#171B2C', fg = css('--text') || '#eee';
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
 
-    // parallax dot field
-    ctx.fillStyle = dark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.06)';
-    const gs = 28, ox = ((-cam.x * cam.k * 0.5) % gs + gs) % gs, oy = ((-cam.y * cam.k * 0.5) % gs + gs) % gs;
-    for (let x = ox; x < W; x += gs) for (let y = oy; y < H; y += gs) ctx.fillRect(x, y, 1.2, 1.2);
+    // Each node drifts a little around its resting place, so the graph never sits frozen.
+    for (const n of nodes) {
+      if (n.ph === undefined) n.ph = Math.random() * 7;
+      const d = reduced || n === drag?.node ? 0 : 2.2;
+      n.px = n.x + Math.sin(now / 2300 + n.ph) * d;
+      n.py = n.y + Math.cos(now / 2900 + n.ph * 1.3) * d;
+    }
+
+    backdrop(now, dark);
 
     ctx.save();
     ctx.translate(W / 2, H / 2); ctx.scale(cam.k, cam.k); ctx.translate(-cam.x, -cam.y);
 
     const focus = focusSet();
     const dimmed = n => (focus && !focus.has(n)) || (query && !matches(n));
+    const C = l => { const mx = (l.s.px + l.t.px) / 2, my = (l.s.py + l.t.py) / 2, dx = l.t.px - l.s.px, dy = l.t.py - l.s.py; return { cx: mx - dy * 0.12, cy: my + dx * 0.12 }; };
 
     // links
     ctx.lineCap = 'round';
     for (const l of links) {
       const lit = focus && focus.has(l.s) && focus.has(l.t) && (l.s === (hover || drag?.node) || l.t === (hover || drag?.node));
       const dim = (focus && !lit) || (query && !(matches(l.s) || matches(l.t)));
-      const { cx, cy } = curve(l);
-      const g = ctx.createLinearGradient(l.s.x, l.s.y, l.t.x, l.t.y);
-      const a = dim ? '14' : lit ? 'ee' : dark ? '55' : '99';
+      const { cx, cy } = C(l);
+      const g = ctx.createLinearGradient(l.s.px, l.s.py, l.t.px, l.t.py);
+      const a = dim ? '12' : lit ? 'ee' : dark ? '48' : '88';
       g.addColorStop(0, l.s.color + a); g.addColorStop(1, l.t.color + a);
       ctx.strokeStyle = g;
-      ctx.lineWidth = (lit ? 2 : dark ? 1 : 1.3) / Math.sqrt(cam.k);
-      ctx.beginPath(); ctx.moveTo(l.s.x, l.s.y); ctx.quadraticCurveTo(cx, cy, l.t.x, l.t.y); ctx.stroke();
+      ctx.lineWidth = (lit ? 2.2 : dark ? 1 : 1.3) / Math.sqrt(cam.k);
+      ctx.beginPath(); ctx.moveTo(l.s.px, l.s.py); ctx.quadraticCurveTo(cx, cy, l.t.px, l.t.py); ctx.stroke();
     }
 
-    // pulses
+    // pulses: little comets that travel along links and make the node they reach flash
     if (!reduced && links.length) {
       const pool = focus ? links.filter(l => focus.has(l.s) && focus.has(l.t)) : links;
-      const want = Math.min(focus ? pool.length * 2 : 40 + links.length * 0.15, 160);
-      if (pulses.length < want && Math.random() < 0.6 && pool.length) {
+      const want = Math.min(focus ? pool.length * 3 : 14 + links.length * 0.45, 110);
+      for (let k = 0; k < 2; k++) if (pulses.length < want && Math.random() < 0.7 && pool.length) {
         const l = pool[(Math.random() * pool.length) | 0];
-        pulses.push({ l, t: 0, dir: Math.random() < 0.5, speed: 0.006 + Math.random() * 0.01 });
+        pulses.push({ l, t: 0, dir: Math.random() < 0.5, speed: 0.004 + Math.random() * 0.009 });
       }
       ctx.globalCompositeOperation = dark ? 'lighter' : 'source-over';
-      pulses = pulses.filter(p => (p.t += p.speed) < 1);
+      pulses = pulses.filter(p => {
+        p.t += p.speed;
+        if (p.t >= 1) { (p.dir ? p.l.t : p.l.s).flash = now; return false; }
+        return true;
+      });
       for (const p of pulses) {
-        const { l } = p; const { cx, cy } = curve(l);
-        const t = p.dir ? p.t : 1 - p.t;
-        const x = bez(l.s.x, cx, l.t.x, t), y = bez(l.s.y, cy, l.t.y, t);
-        const col = (p.dir ? l.t : l.s).color;
-        const fade = Math.sin(p.t * Math.PI);
+        const { l } = p; const { cx, cy } = C(l);
         if (query && !(matches(l.s) || matches(l.t))) continue;
-        ctx.globalAlpha = fade * (focus && !(focus.has(l.s) && focus.has(l.t)) ? 0.1 : 0.9);
-        const s = 9 / Math.sqrt(cam.k);
-        ctx.drawImage(sprite(col), x - s, y - s, s * 2, s * 2);
-        ctx.fillStyle = dark ? '#fff' : col; ctx.beginPath(); ctx.arc(x, y, dark ? 0.9 : 1.6 / Math.sqrt(cam.k), 0, 7); ctx.fill();
+        const col = (p.dir ? l.t : l.s).color;
+        const base = Math.sin(p.t * Math.PI) * (focus && !(focus.has(l.s) && focus.has(l.t)) ? 0.08 : 0.95);
+        for (let j = 0; j < 5; j++) {
+          const tt = p.t - j * p.speed * 2.2; if (tt < 0) break;
+          const t = p.dir ? tt : 1 - tt;
+          const x = bez(l.s.px, cx, l.t.px, t), y = bez(l.s.py, cy, l.t.py, t);
+          ctx.globalAlpha = base * (1 - j / 5) * (j ? 0.6 : 1);
+          const s = (j ? 4 : 7) / Math.sqrt(cam.k) * (1 - j * 0.12);
+          ctx.drawImage(sprite(col), x - s, y - s, s * 2, s * 2);
+          if (!j) { ctx.fillStyle = dark ? '#fff' : col; ctx.beginPath(); ctx.arc(x, y, (dark ? 1 : 1.6) / Math.sqrt(cam.k), 0, 7); ctx.fill(); }
+        }
       }
       ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
     }
@@ -198,24 +270,30 @@ export function createGraph(canvas, { onOpen }) {
       if (grow <= 0) continue;
       const e = 1 - Math.pow(1 - grow, 3);
       const dim = dimmed(n);
-      const r = n.r * e * (n === hover ? 1.35 : 1);
+      const flash = n.flash ? Math.max(0, 1 - (now - n.flash) / 700) : 0;
+      const r = n.r * e * (n === hover ? 1.35 : 1) * (1 + flash * 0.25);
       ctx.globalAlpha = dim ? 0.15 : 1;
       if (!n.isTag) {
-        const gr = r * (dark ? 4.4 : 4);
-        ctx.drawImage(sprite(n.color), n.x - gr, n.y - gr, gr * 2, gr * 2);
+        const breathe = reduced ? 1 : 1 + 0.14 * Math.sin(now / 1100 + n.ph);
+        const gr = r * (dark ? 4.6 : 4) * breathe * (1 + flash * 0.6);
+        ctx.drawImage(sprite(n.color), n.px - gr, n.py - gr, gr * 2, gr * 2);
       }
       ctx.fillStyle = n.isTag ? bg : n.color;
       ctx.strokeStyle = n.color; ctx.lineWidth = n.isTag ? 1.4 : 0;
-      ctx.beginPath(); ctx.arc(n.x, n.y, r, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(n.px, n.py, r, 0, Math.PI * 2); ctx.fill();
       if (n.isTag) ctx.stroke();
-      if (n.missing) { ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(n.x, n.y, r * 0.55, 0, 7); ctx.fill(); }
-      if (n === current) {
+      if (n.missing) { ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(n.px, n.py, r * 0.55, 0, 7); ctx.fill(); }
+      if (!n.isTag && !n.missing && dark) { // bright core
+        ctx.fillStyle = '#ffffff'; ctx.globalAlpha = (dim ? 0.1 : 0.55) + flash * 0.4;
+        ctx.beginPath(); ctx.arc(n.px, n.py, r * 0.42, 0, 7); ctx.fill();
+        ctx.globalAlpha = dim ? 0.15 : 1;
+      }
+      if (n === current || n === hover) {
         const ph = (now / 1400) % 1;
         ctx.strokeStyle = n.color; ctx.lineWidth = 1.5 / cam.k;
         ctx.globalAlpha = (1 - ph) * (dim ? 0.2 : 0.9);
-        ctx.beginPath(); ctx.arc(n.x, n.y, r + 3 + ph * 16, 0, 7); ctx.stroke();
-        ctx.globalAlpha = dim ? 0.15 : 1;
-        ctx.beginPath(); ctx.arc(n.x, n.y, r + 3, 0, 7); ctx.stroke();
+        ctx.beginPath(); ctx.arc(n.px, n.py, r + 3 + ph * 18, 0, 7); ctx.stroke();
+        if (n === current) { ctx.globalAlpha = dim ? 0.15 : 1; ctx.beginPath(); ctx.arc(n.px, n.py, r + 3, 0, 7); ctx.stroke(); }
       }
     }
     ctx.globalAlpha = 1;
@@ -224,20 +302,20 @@ export function createGraph(canvas, { onOpen }) {
     // labels in screen space so they stay crisp
     ctx.font = '500 12px "Vault Sans", system-ui, sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    ctx.shadowColor = dark ? 'rgba(0,0,0,0.9)' : 'rgba(251,248,241,0.95)'; ctx.shadowBlur = 6;
     for (const n of nodes) {
       const important = n.isTag || n === hover || n === current || (focus && focus.has(n)) || (query && matches(n));
       let a = important ? 1 : Math.min(1, Math.max(0, (cam.k * (0.6 + n.r / 12) - 0.5) * 2.5));
       if (focus && !focus.has(n)) a *= 0.15;
       if (query && !matches(n)) a *= 0.2;
       if (a < 0.03) continue;
-      const p = toScreen(n.x, n.y);
+      const p = toScreen(n.px, n.py);
       if (p.x < -100 || p.x > W + 100 || p.y < -40 || p.y > H + 40) continue;
       const label = n.isTag ? '#' + n.title : n.title;
-      ctx.globalAlpha = a;
-      ctx.fillStyle = bg; // halo
-      ctx.lineWidth = 3; ctx.strokeStyle = bg; ctx.strokeText(label, p.x, p.y + n.r * cam.k + 5);
-      ctx.fillStyle = fg; ctx.fillText(label, p.x, p.y + n.r * cam.k + 5);
+      ctx.globalAlpha = a * (important ? 1 : 0.85);
+      ctx.fillStyle = fg; ctx.fillText(label, p.x, p.y + n.r * cam.k + 6);
     }
+    ctx.shadowBlur = 0; ctx.shadowColor = 'transparent';
     ctx.globalAlpha = 1;
   }
 
