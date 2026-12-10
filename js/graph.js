@@ -1,7 +1,7 @@
 // Graph view: force layout on a canvas, nodes glow in their folder colour,
 // links curve and carry travelling pulses, hover lights a neighbourhood.
 
-export const PALETTE = ['#D97757', '#6A9BCC', '#9AAE6F', '#C79BD8', '#D4A27F', '#5FB3A6', '#E0B85C', '#E07A9B', '#8F8DE0', '#A3A3A3'];
+export const PALETTE = ['#F0A35E', '#5FC7B8', '#A98BF0', '#E3B451', '#5FAEE3', '#EC7A9B', '#9CC76A', '#EC6E68', '#8C9BF0', '#8C8A84'];
 
 export function createGraph(canvas, { onOpen }) {
   const ctx = canvas.getContext('2d');

@@ -1,43 +1,48 @@
 # Vault
 
-Offline-first notes app. A replacement for Obsidian, installable as an app (PWA).
+Your notes, connected. A notes app that runs in the browser and installs as an app (PWA). Notes live in your own Supabase project, behind your sign-in.
 
-- Markdown notes in folders, `[[wikilinks]]` with autocomplete, backlinks, `#tags`, tick-able tasks
-- Graph view: notes glow in their folder colour, pulses travel along links, hover lights up a note's neighbours
-- Works with no internet after the first visit
-- Notes stay on your device by default, or in your own Supabase project if you sign in. They are never uploaded to GitHub.
+- Notes in folders, shown in the side panel
+- Graph view: notes glow in their folder colour; hover lights up a note's neighbours
+- "Mentioned in" list under each note, `#tags`, tick boxes, coloured boxes, highlights
+- Home screen with your recently touched notes, and a Today note for each day
+- Import an Obsidian vault (or loose `.md` files); download everything as a `.zip`
 
-## Where notes are stored
+## Writing
 
-| Option | Where | Good for |
-|---|---|---|
-| This browser (default) | IndexedDB on the device | Phone, tablet, quick start |
-| A folder on your computer | Plain `.md` files in a folder you pick (Chrome/Edge desktop) | Owning your files, letting AI agents read them, syncing with git |
-| Supabase | Postgres in your own Supabase project, behind your sign-in | Same notes on every device |
+No codes to remember. What you see is what you get.
 
-Change it in Settings (gear icon). (Supabase needs a one-off setup; see below.) Settings also has import (an Obsidian vault folder or loose `.md` files) and a backup that downloads every note as a `.zip`.
+| To | Do this |
+|---|---|
+| Link to another note | Type `@` and pick it (or choose New note) |
+| Highlight, bold, italic, link | Select text and use the floating toolbar (highlight is also Ctrl/⌘ Shift H) |
+| Heading | Start a line with `#`, `##` or `###` and a space, or use H in the toolbar |
+| Bullet / numbered list | Start a line with `-` or `1.` and a space |
+| Tick box | Start a line with `[]` and a space |
+| Coloured box | Start a line with `!!` and a space; click its icon to change the colour |
+| Quote | Start a line with `>` and a space |
+| Edit a table or code block | Double-click it |
 
-## Supabase setup
-
-1. Create a free project at supabase.com.
-2. Open SQL Editor, paste in `supabase.sql` from this folder and press Run.
-3. In Vault, open Settings. Paste the Project URL and the `anon` public key (Project Settings → API), type an email and password, and press Create account. If Supabase asks you to confirm the email, do that, then press Sign in.
-4. Optional but recommended: once your account exists, turn off new sign-ups (Authentication → Sign In / Providers → Allow new users to sign up).
-
-The anon key is meant to be public. Row Level Security in `supabase.sql` means only your signed-in account can read or change your notes. Never put the `service_role` key in the app.
-
-With Supabase, you need internet to load and save notes.
+Notes are still stored as plain Markdown, so they stay readable anywhere and an Obsidian export imports cleanly.
 
 ## Shortcuts
 
 | Keys | Action |
 |---|---|
-| Ctrl/⌘ K | Jump to any note, or create one |
+| Ctrl/⌘ K | Find a note, or create one |
 | Ctrl/⌘ Alt N | New note |
-| Ctrl/⌘ E | Switch between edit and read |
 | Ctrl/⌘ G | Graph |
-| Esc | Stop editing |
-| `[[` | Link to a note |
+
+Right-click a note or folder in the side panel to rename, move or delete it.
+
+## Supabase setup
+
+1. Create a free project at supabase.com.
+2. Open SQL Editor, paste in `supabase.sql` from this folder and press Run.
+3. Open Vault. Under "Supabase project" paste the Project URL and the publishable (anon) key, type an email and password, and press Create account.
+4. Recommended: once your account exists, turn off new sign-ups (Authentication → Sign In / Providers).
+
+The publishable key is meant to be public. Row Level Security in `supabase.sql` means only your signed-in account can read or change your notes. Never put the `service_role` key in the app.
 
 ## Run it locally
 
@@ -51,24 +56,21 @@ Then open http://localhost:8000.
 
 ## Publish on GitHub Pages
 
-1. Create a new repository and push this folder to it.
-2. In the repository, go to Settings → Pages → Build and deployment. Set Source to "Deploy from a branch", then pick `main` and `/ (root)`.
-3. Open `https://<you>.github.io/<repo>/`, then use the browser's Install option (or Share → Add to Home Screen on iPhone).
-
-When you change any file, bump `VERSION` in `sw.js` so installed copies update.
+Settings → Pages → Deploy from a branch → `main`, `/ (root)`. When you change any file, bump `VERSION` in `sw.js` so installed copies update.
 
 ## Files
 
 ```
 index.html            app shell
-css/app.css           all styles (light and dark)
-js/app.js             UI, editor, search, routing
+css/app.css           all styles (dark and light)
+js/app.js             screens, side panel, menus, routing
+js/editor.js          the writing surface: @ links, toolbar, quick starts
+js/md.js              Markdown in and out of the editor
 js/graph.js           graph view
-js/store.js           storage (browser, folder or Supabase) and zip export
-js/md.js              markdown, wikilinks, tags, tasks
+js/store.js           Supabase sign-in and storage, zip export
 js/paths.js           works out folder paths when importing a vault
 supabase.sql          tables and privacy rules for Supabase
-sw.js                 offline cache
+sw.js                 offline cache for the app itself
 vendor/               marked (MIT), DOMPurify (Apache-2.0/MPL-2.0)
 fonts/                Inter, Source Serif 4, JetBrains Mono (SIL OFL)
 ```

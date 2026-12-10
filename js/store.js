@@ -1,158 +1,82 @@
-// Storage. Two backends with the same shape:
-//   BrowserStore: notes in IndexedDB (works everywhere, offline).
-//   FolderStore:  a real folder of .md files on disk (Chrome/Edge desktop),
-//                 so agents and other tools can read the same files.
-// A note is { path: "02-Projects/Thing.md", content: "...", mtime: 1700000000000 }.
+// Storage: notes live in your own Supabase project (Postgres), behind a sign-in.
+// Talks to Supabase's Auth and REST APIs with fetch, so no library is needed.
+// Row Level Security (supabase.sql) means each account only sees its own rows.
+//
+// The sign-in (project URL, public key, tokens) is remembered in this browser's
+// IndexedDB so you stay signed in. A note is { path, content, mtime }.
 
-const DB_NAME = 'vault';
-const DB_VER = 1;
+const DB = 'vault-config';
 
-function openDB() {
+function idb() {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VER);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains('notes')) db.createObjectStore('notes', { keyPath: 'path' });
-      if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta');
-    };
+    const req = indexedDB.open(DB, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('kv');
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
 }
-
-let dbPromise;
-const db = () => (dbPromise ||= openDB());
-
-function tx(store, mode, fn) {
-  return db().then(d => new Promise((resolve, reject) => {
-    const t = d.transaction(store, mode);
-    const s = t.objectStore(store);
-    let out;
-    Promise.resolve(fn(s)).then(v => { out = v; });
-    t.oncomplete = () => resolve(out);
+async function kv(mode, fn) {
+  const db = await idb();
+  return new Promise((resolve, reject) => {
+    const t = db.transaction('kv', mode), r = fn(t.objectStore('kv'));
+    t.oncomplete = () => resolve(r?.result);
     t.onerror = () => reject(t.error);
-  }));
+  });
 }
-const reqP = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
-
-export const meta = {
-  get: k => tx('meta', 'readonly', s => reqP(s.get(k))),
-  set: (k, v) => tx('meta', 'readwrite', s => { s.put(v, k); }),
-  del: k => tx('meta', 'readwrite', s => { s.delete(k); }),
+export const config = {
+  get: () => kv('readonly', s => s.get('supabase')),
+  set: v => kv('readwrite', s => s.put(v, 'supabase')),
 };
 
-export class BrowserStore {
-  kind = 'browser';
-  label = 'This browser';
-  async list() {
-    const notes = await tx('notes', 'readonly', s => reqP(s.getAll()));
-    const folders = (await meta.get('folders')) || [];
-    return { notes, folders };
-  }
-  async write(note) { await tx('notes', 'readwrite', s => { s.put(note); }); }
-  async remove(path) { await tx('notes', 'readwrite', s => { s.delete(path); }); }
-  async addFolder(name) {
-    const f = new Set((await meta.get('folders')) || []);
-    f.add(name);
-    await meta.set('folders', [...f].sort());
-  }
-  async removeFolder(name) {
-    const f = ((await meta.get('folders')) || []).filter(x => x !== name && !x.startsWith(name + '/'));
-    await meta.set('folders', f);
-  }
+const cleanUrl = u => u.trim().replace(/\/+$/, '').replace(/\/(rest|auth)\/v1$/, '');
+const session = b => ({
+  access_token: b.access_token, refresh_token: b.refresh_token,
+  expires_at: b.expires_at || Math.floor(Date.now() / 1000) + (b.expires_in || 3600),
+  user: { id: b.user?.id, email: b.user?.email },
+});
+
+export async function signIn(url, key, email, password, create = false) {
+  url = cleanUrl(url);
+  const res = await fetch(url + (create ? '/auth/v1/signup' : '/auth/v1/token?grant_type=password'), {
+    method: 'POST',
+    headers: { apikey: key, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.msg || body.error_description || body.message || `Sign-in failed (${res.status})`);
+  if (!body.access_token) throw new Error('Account created. Confirm the email Supabase sent you, then sign in.');
+  const cfg = { url, key, session: session(body) };
+  await config.set(cfg);
+  return new Store(cfg);
 }
 
-export class FolderStore {
-  kind = 'folder';
-  constructor(handle) { this.root = handle; this.label = handle.name; }
-
-  static supported() { return 'showDirectoryPicker' in window; }
-
-  async permitted() {
-    return (await this.root.queryPermission({ mode: 'readwrite' })) === 'granted';
-  }
-  async askPermission() {
-    return (await this.root.requestPermission({ mode: 'readwrite' })) === 'granted';
-  }
-
-  async list() {
-    const notes = [], folders = [];
-    const walk = async (dir, prefix) => {
-      for await (const [name, h] of dir.entries()) {
-        if (name.startsWith('.')) continue; // skip .obsidian, .git, .trash
-        const p = prefix ? `${prefix}/${name}` : name;
-        if (h.kind === 'directory') { folders.push(p); await walk(h, p); }
-        else if (name.toLowerCase().endsWith('.md')) {
-          const f = await h.getFile();
-          notes.push({ path: p, content: await f.text(), mtime: f.lastModified });
-        }
-      }
-    };
-    await walk(this.root, '');
-    return { notes, folders };
-  }
-
-  async dirFor(path, create) {
-    const parts = path.split('/'); parts.pop();
-    let d = this.root;
-    for (const part of parts) d = await d.getDirectoryHandle(part, { create });
-    return d;
-  }
-  async write(note) {
-    const d = await this.dirFor(note.path, true);
-    const fh = await d.getFileHandle(note.path.split('/').pop(), { create: true });
-    const w = await fh.createWritable();
-    await w.write(note.content);
-    await w.close();
-  }
-  async remove(path) {
-    try { const d = await this.dirFor(path, false); await d.removeEntry(path.split('/').pop()); } catch {}
-  }
-  async addFolder(name) {
-    let d = this.root;
-    for (const part of name.split('/')) d = await d.getDirectoryHandle(part, { create: true });
-  }
-  async removeFolder(name) {
-    const parts = name.split('/'); const last = parts.pop();
-    let d = this.root;
-    for (const part of parts) d = await d.getDirectoryHandle(part);
-    await d.removeEntry(last, { recursive: true });
-  }
+export async function signOut() {
+  const cfg = await config.get();
+  if (cfg) { delete cfg.session; await config.set(cfg); } // keep URL + key so only email/password are needed next time
 }
 
-// SupabaseStore: notes in your own Supabase project (Postgres), behind a
-// sign-in. Talks to Supabase's REST and Auth APIs directly with fetch, so no
-// extra library is needed. Row Level Security (see supabase.sql) means each
-// account can only ever read or change its own rows.
-// Saved in meta 'supabase': { url, key, session } where session holds the tokens.
-export class SupabaseStore {
-  kind = 'cloud';
-  constructor(cfg) { this.cfg = cfg; this.label = cfg.session?.user?.email || 'Supabase'; }
+// Earlier versions kept the sign-in in the 'vault' database's 'meta' store; carry it over once.
+async function fromOldVersion() {
+  if (!(await indexedDB.databases?.())?.some(d => d.name === 'vault')) return null;
+  const db = await new Promise(r => { const q = indexedDB.open('vault'); q.onsuccess = () => r(q.result); q.onerror = () => r(null); });
+  if (!db?.objectStoreNames.contains('meta')) { db?.close(); return null; }
+  const old = await new Promise(r => { const q = db.transaction('meta').objectStore('meta').get('supabase'); q.onsuccess = () => r(q.result); q.onerror = () => r(null); });
+  db.close();
+  if (old?.url && old?.key) { await config.set(old); return old; }
+  return null;
+}
 
-  static cleanUrl(u) { return u.trim().replace(/\/+$/, '').replace(/\/(rest|auth)\/v1$/, ''); }
+// Returns a ready Store, or null if signed out / the session can't be renewed.
+export async function restore() {
+  const cfg = (await config.get()) || (await fromOldVersion());
+  if (!cfg?.session) return null;
+  const s = new Store(cfg);
+  try { await s.token(); return s; } catch { return null; }
+}
 
-  static async auth(url, key, kind, email, password) {
-    url = SupabaseStore.cleanUrl(url);
-    const endpoint = kind === 'signup' ? '/auth/v1/signup' : '/auth/v1/token?grant_type=password';
-    const res = await fetch(url + endpoint, {
-      method: 'POST',
-      headers: { apikey: key, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password }),
-    });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(body.msg || body.error_description || body.message || `Sign-in failed (${res.status})`);
-    if (!body.access_token) throw new Error('Account created. Confirm the email Supabase sent you, then sign in.');
-    return { url, key, session: SupabaseStore.session(body) };
-  }
-
-  static session(b) {
-    return { access_token: b.access_token, refresh_token: b.refresh_token,
-      expires_at: b.expires_at || Math.floor(Date.now() / 1000) + (b.expires_in || 3600),
-      user: { id: b.user?.id, email: b.user?.email } };
-  }
-
-  // Returns true if the saved session still works (refreshing it if needed).
-  async ready() { try { await this.token(); return true; } catch { return false; } }
+export class Store {
+  constructor(cfg) { this.cfg = cfg; }
+  get email() { return this.cfg.session?.user?.email || ''; }
 
   async token() {
     const s = this.cfg.session;
@@ -164,8 +88,8 @@ export class SupabaseStore {
       body: JSON.stringify({ refresh_token: s.refresh_token }),
     });
     if (!res.ok) throw new Error('Signed out');
-    this.cfg.session = SupabaseStore.session(await res.json());
-    await meta.set('supabase', this.cfg);
+    this.cfg.session = session(await res.json());
+    await config.set(this.cfg);
     return this.cfg.session.access_token;
   }
 
@@ -178,7 +102,7 @@ export class SupabaseStore {
       const b = await res.json().catch(() => ({}));
       throw new Error(b.message || `Supabase error ${res.status}`);
     }
-    return res.status === 204 || opts.method && opts.method !== 'GET' ? null : res.json();
+    return opts.method && opts.method !== 'GET' ? null : res.json();
   }
 
   async all(table, select) {
@@ -214,30 +138,6 @@ export class SupabaseStore {
     await this.api('folders?name=like.' + encodeURIComponent(name + '/*'), { method: 'DELETE' });
   }
 }
-
-// Which backend is active. Returns { store, needsPermission, needsSignIn }.
-export async function loadStore() {
-  const sb = await meta.get('supabase');
-  if (sb?.session) {
-    const store = new SupabaseStore(sb);
-    return { store, needsPermission: false, needsSignIn: !(await store.ready()) };
-  }
-  const handle = await meta.get('folderHandle');
-  if (handle) {
-    const fs = new FolderStore(handle);
-    return { store: fs, needsPermission: !(await fs.permitted()) };
-  }
-  return { store: new BrowserStore(), needsPermission: false };
-}
-
-export const supabaseConfig = async () => (await meta.get('supabase')) || null;
-export async function useSupabase(cfg) { await meta.del('folderHandle'); await meta.set('supabase', cfg); }
-async function signOutSupabase() {
-  const sb = await meta.get('supabase');
-  if (sb) { delete sb.session; await meta.set('supabase', sb); } // keep URL + key so you don't retype them
-}
-export async function useFolder(handle) { await signOutSupabase(); await meta.set('folderHandle', handle); }
-export async function useBrowser() { await signOutSupabase(); await meta.del('folderHandle'); }
 
 // ---- zip export (store-only, no compression) ----
 const crcTable = (() => {
