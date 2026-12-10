@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#FAF9F5">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex, nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title>Vault</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="preload" href="fonts/sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/serif.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/app.css">
+<script type="module" src="js/app.js"></script>
+</head>
+<body data-view="loading">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
+  <symbol id="i-graph" viewBox="0 0 24 24"><circle cx="6" cy="7" r="2.2"/><circle cx="18" cy="6" r="2.2"/><circle cx="12" cy="17" r="2.6"/><circle cx="19.5" cy="16.5" r="1.4"/><path d="M7.9 8.3l2.9 6.4M16.1 7.1l-2.9 7.6M8.2 6.8l7.6-.6M14.5 17.1l3.6-.4"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.3-4.3"/></symbol>
+</svg>
+
+<aside id="sidebar">
+  <div class="side-head">
+    <div class="brand"><img src="icons/icon.svg" alt="" width="22" height="22"><span>Vault</span></div>
+    <div class="side-actions">
+      <button class="icon" id="daily" title="Today's note"><svg><use href="#i-cal"/></svg></button>
+      <button class="icon" id="new" title="New note (Ctrl/⌘ Alt N)"><svg><use href="#i-plus"/></svg></button>
+    </div>
+  </div>
+  <label class="search"><svg><use href="#i-search"/></svg><input id="search" type="search" placeholder="Search or #tag" autocomplete="off" spellcheck="false"></label>
+  <button class="graph-link" id="graph-btn"><svg><use href="#i-graph"/></svg><span>Graph</span><kbd>⌘G</kbd></button>
+  <nav id="tree" aria-label="Notes"></nav>
+  <div class="side-foot">
+    <span id="storage-label"></span>
+    <button class="icon" id="new-folder" title="New folder"><svg><use href="#i-folder"/></svg></button>
+    <button class="icon" id="settings-btn" title="Settings"><svg><use href="#i-gear"/></svg></button>
+  </div>
+</aside>
+<div id="scrim"></div>
+
+<main id="main">
+  <button class="icon" id="menu" title="Notes"><svg><use href="#i-menu"/></svg></button>
+
+  <section id="note-view">
+    <header class="note-bar">
+      <select id="folder" title="Move to folder"></select>
+      <span id="status"></span>
+      <button class="icon" id="delete" title="Delete note"><svg><use href="#i-trash"/></svg></button>
+      <button id="mode" class="pill">Edit</button>
+    </header>
+    <div class="page">
+      <input id="title" class="title" spellcheck="false" autocomplete="off" aria-label="Title">
+      <article id="view" class="prose"></article>
+      <textarea id="editor" class="prose-edit" spellcheck="true" placeholder="Start writing… type [[ to link a note"></textarea>
+      <footer id="backlinks"></footer>
+    </div>
+  </section>
+
+  <section id="graph-view">
+    <canvas id="graph-canvas"></canvas>
+    <div class="g-top">
+      <label class="search g-search"><svg><use href="#i-search"/></svg><input id="g-search" type="search" placeholder="Highlight notes…" autocomplete="off"></label>
+      <div class="g-toggles">
+        <button id="g-local" class="toggle" title="Only notes near the open note">Nearby</button>
+        <button id="g-tags" class="toggle" title="Show tags as nodes">Tags</button>
+        <button id="g-orphans" class="toggle" title="Show notes with no links">Unlinked</button>
+        <button id="g-fit" class="toggle" title="Fit everything (double-click)">Fit</button>
+      </div>
+    </div>
+    <div class="g-bottom"><div id="legend"></div><span id="graph-count"></span></div>
+  </section>
+
+  <section id="empty-view">
+    <div class="empty">
+      <h1>Nothing open</h1>
+      <p>Pick a note on the left, or start something new.</p>
+      <div class="row-btns"><button class="pill solid" id="empty-new">New note</button><button class="pill" id="empty-graph">Open graph</button></div>
+      <p class="hint">Ctrl/⌘ K to jump to any note</p>
+    </div>
+  </section>
+
+  <section id="reconnect-view">
+    <div class="empty">
+      <h1>Reconnect your folder</h1>
+      <p>Your browser needs permission again to open <b id="reconnect-name"></b>.</p>
+      <div class="row-btns"><button class="pill solid" id="reconnect">Allow access</button><button class="pill" id="reconnect-browser">Use browser storage</button></div>
+    </div>
+  </section>
+
+  <section id="signin-view">
+    <form class="empty" id="signin-form">
+      <h1>Sign in</h1>
+      <p>Your notes are in Supabase. Sign in to open them.</p>
+      <div class="fields">
+        <input id="si-email" type="email" placeholder="Email" autocomplete="username" required>
+        <input id="si-password" type="password" placeholder="Password" autocomplete="current-password" required>
+      </div>
+      <p class="err" id="si-error"></p>
+      <div class="row-btns"><button class="pill solid">Sign in</button><button type="button" class="pill" id="signin-browser">Use browser storage</button></div>
+    </form>
+  </section>
+</main>
+
+<div id="suggest" hidden></div>
+
+<dialog id="switcher" class="sheet">
+  <input id="sw-input" placeholder="Jump to a note, or type a new title" autocomplete="off" spellcheck="false">
+  <ul id="sw-list"></ul>
+</dialog>
+
+<dialog id="settings" class="sheet wide">
+  <form method="dialog" class="settings">
+    <h2>Settings</h2>
+    <section>
+      <h3>Where notes live</h3>
+      <p id="storage-now" class="now"></p>
+      <p class="hint">A folder keeps every note as a plain .md file you own, readable by any editor or AI agent. Works in Chrome and Edge on a computer.</p>
+      <div class="row-btns">
+        <button type="button" class="pill solid" id="use-folder">Use a folder on this computer…</button>
+        <button type="button" class="pill" id="use-browser">Switch to browser storage</button>
+      </div>
+      <p class="hint" id="folder-unsupported">This browser can't open folders, so notes stay in the browser. Export a backup regularly.</p>
+    </section>
+    <section id="cloud-section">
+      <h3>Supabase (online, on every device)</h3>
+      <p class="hint">Keeps notes in your own Supabase project, behind your sign-in. Run <code>supabase.sql</code> in the project once first. You'll find the URL and anon key under Project Settings → API.</p>
+      <div class="fields">
+        <input id="sb-url" type="url" placeholder="Project URL (https://xxxx.supabase.co)" autocomplete="off" spellcheck="false">
+        <input id="sb-key" placeholder="anon public key" autocomplete="off" spellcheck="false">
+        <input id="sb-email" type="email" placeholder="Email" autocomplete="username">
+        <input id="sb-password" type="password" placeholder="Password" autocomplete="current-password">
+      </div>
+      <p class="err" id="sb-error"></p>
+      <div class="row-btns">
+        <button type="button" class="pill solid" id="sb-signin">Sign in</button>
+        <button type="button" class="pill" id="sb-signup">Create account</button>
+      </div>
+    </section>
+    <section>
+      <h3>Bring notes in</h3>
+      <div class="row-btns">
+        <label class="pill">Import an Obsidian vault folder<input type="file" id="import-folder" webkitdirectory hidden></label>
+        <label class="pill">Import .md files<input type="file" id="import-files" accept=".md,text/markdown" multiple hidden></label>
+      </div>
+    </section>
+    <section>
+      <h3>Back up</h3>
+      <div class="row-btns"><button type="button" class="pill" id="export">Download all notes (.zip)</button><span id="count" class="hint"></span></div>
+    </section>
+    <section>
+      <h3>Appearance</h3>
+      <select id="theme"><option value="system">Match system</option><option value="light">Light</option><option value="dark">Dark</option></select>
+    </section>
+    <div class="row-btns end"><button class="pill solid">Done</button></div>
+  </form>
+</dialog>
+</body>
+</html>
