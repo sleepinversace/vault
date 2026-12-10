@@ -301,3 +301,4 @@ dialog::backdrop { background: rgba(20, 20, 19, .35); backdrop-filter: blur(2px)
 .ctx button:hover, .ctx button:focus-visible { background: var(--accent-soft); outline: 0; }
 .ctx button.danger { color: #C0453A; }
 .ctx hr { border: 0; border-top: 1px solid var(--line); margin: 4px 2px; }
+.prose .attachment { color: var(--muted); background: var(--accent-soft); border-radius: 5px; padding: 1px 6px; font-size: .92em; cursor: default; }

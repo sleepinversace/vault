@@ -1,5 +1,6 @@
 import { loadStore, useFolder, useBrowser, useSupabase, supabaseConfig, BrowserStore, FolderStore, SupabaseStore, meta, zip } from './store.js';
 import { makeRenderer, parseLinks, parseTags, toggleTask } from './md.js';
+import { importPaths } from './paths.js';
 import { createGraph, PALETTE } from './graph.js';
 
 const $ = s => document.querySelector(s);
@@ -605,12 +606,14 @@ async function connectSupabase(kind) {
 
 async function importFiles(files) {
   let n = 0;
-  for (const f of files) {
-    if (!/\.md$/i.test(f.name)) continue;
-    const rel = (f.webkitRelativePath || f.name).split('/');
-    if (f.webkitRelativePath) rel.shift(); // drop the picked folder's own name
-    if (rel.some(part => part.startsWith('.'))) continue;
-    let path = rel.join('/');
+  // Loose files have no folder info; a picked folder's files do. Work out the
+  // vault root from all of them (including .obsidian), then keep the .md notes.
+  const paths = files.some(f => f.webkitRelativePath)
+    ? importPaths(files.map(f => f.webkitRelativePath || f.name))
+    : files.map(f => f.name);
+  for (const [i, f] of files.entries()) {
+    let path = paths[i];
+    if (!path || !/\.md$/i.test(path)) continue;
     if (state.notes.has(path)) path = path.replace(/\.md$/i, ' (imported).md');
     await saveNote({ path, content: await f.text(), mtime: f.lastModified });
     if (folderOf(path)) state.folders.add(folderOf(path));

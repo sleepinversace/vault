@@ -12,9 +12,12 @@ const stripCode = s => s.replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]*`/g, ''
 export function parseLinks(content) {
   const out = [];
   const re = /!?\[\[([^\]|#\n]+)(?:#[^\]|\n]*)?(?:\|[^\]\n]*)?\]\]/g;
-  for (const m of stripCode(content).matchAll(re)) out.push(m[1].trim());
+  for (const m of stripCode(content).matchAll(re)) if (!isAttachment(m[1])) out.push(m[1].trim());
   return out;
 }
+
+// Links to images, PDFs etc. Vault stores notes only, so these aren't notes to link to.
+export const isAttachment = t => /\.(png|jpe?g|gif|webp|svg|bmp|heic|pdf|mp[34]|m4a|wav|webm|mov|zip|docx?|xlsx?|pptx?|canvas|excalidraw)$/i.test(t.trim());
 
 export function parseTags(content) {
   const out = new Set();
@@ -49,6 +52,7 @@ export function makeRenderer(resolve) {
           if (m) return { type: 'wikilink', raw: m[0], target: m[1].trim(), alias: m[3]?.trim() };
         },
         renderer(t) {
+          if (isAttachment(t.target)) return `<span class="attachment" title="Attachments stay in your Obsidian folder">📎 ${esc(t.alias || t.target)}</span>`;
           const path = resolve(t.target);
           return `<a class="wl${path ? '' : ' missing'}" data-target="${esc(t.target)}" href="#">${esc(t.alias || t.target)}</a>`;
         },
