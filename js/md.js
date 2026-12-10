@@ -17,7 +17,8 @@ export const stripFrontMatter = s => s.replace(FM, '');
 const stripCode = s => s.replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]*`/g, '');
 
 // Links to images, PDFs etc. — notes only live here, so these aren't notes.
-export const isAttachment = t => /\.(png|jpe?g|gif|webp|svg|bmp|heic|pdf|mp[34]|m4a|wav|webm|mov|zip|docx?|xlsx?|pptx?|canvas|excalidraw)$/i.test(t.trim());
+export const isImage = t => /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i.test(t.trim());
+export const isAttachment =t => /\.(png|jpe?g|gif|webp|svg|bmp|heic|pdf|mp[34]|m4a|wav|webm|mov|zip|docx?|xlsx?|pptx?|canvas|excalidraw)$/i.test(t.trim());
 
 export function parseLinks(content) {
   const out = [];
@@ -57,6 +58,7 @@ function build({ editor, resolve }) {
           if (m) return { type: 'wikilink', raw: m[0], target: m[1].trim(), anchor: m[2] || '', alias: m[3]?.trim() };
         },
         renderer(t) {
+          if (t.raw[0] === '!' && isImage(t.target)) return `<span class="att pic" contenteditable="false" data-md="${esc(t.raw)}" data-file="${esc(t.target)}">${esc(t.alias || t.target)}</span>`;
           if (isAttachment(t.target)) return `<span class="att" contenteditable="false" data-md="${esc(t.raw)}">${esc(t.alias || t.target)}</span>`;
           const ok = resolve(t.target);
           return `<a class="link${ok ? '' : ' new'}" contenteditable="false" data-target="${esc(t.target)}" data-anchor="${esc(t.anchor)}"${t.alias ? ` data-alias="${esc(t.alias)}"` : ''} href="#">${esc(t.alias || t.target)}</a>`;
@@ -108,7 +110,9 @@ function build({ editor, resolve }) {
   return marked;
 }
 
-const LOCKED = new Set(['table', 'code', 'html']);
+const LOCKED = new Set(['code', 'html']);
+// Tables are edited cell by cell: each cell is its own small editable area.
+const tableHtml = html => `<div class="tbl" contenteditable="false">${html.replace(/<(t[hd])(?=[\s>])/g, '<$1 contenteditable="true"')}</div>`;
 const editorMarked = new Map(); // resolve fn -> Marked
 
 export function toEditor(markdown, resolve) {
@@ -127,7 +131,8 @@ export function toEditor(markdown, resolve) {
     if (LOCKED.has(t.type)) {
       const raw = t.raw.replace(/(\d+)/g, (_, n) => hidden[n]).replace(/\n+$/, '');
       html += `<div class="locked" contenteditable="false" data-md="${esc(raw)}" title="Edit this part as text: double-click">${marked.parser(one)}</div>`;
-    } else html += marked.parser(one);
+    } else if (t.type === 'table') html += tableHtml(marked.parser(one));
+    else html += marked.parser(one);
   }
   html = html.replace(/(\d+)/g, (_, n) => `<span class="hid" contenteditable="false" data-md="${esc(hidden[n])}" title="Hidden note (not shown when reading)">…</span>`);
   html = DOMPurify.sanitize(html || '<p><br></p>', { ADD_ATTR: ['contenteditable', 'data-untitled'] });
@@ -226,7 +231,8 @@ function blocks(root) {
       const tmp = document.createElement('span'); tmp.append(n.cloneNode(true)); loose += inline(tmp); continue;
     }
     flush();
-    if (n.classList.contains('locked')) out.push(n.dataset.md);
+    if (n.classList.contains('tbl')) { const t = tableMd(n); if (t) out.push(t); }
+    else if (n.classList.contains('locked')) out.push(n.dataset.md);
     else if (n.classList.contains('box')) {
       const titleEl = n.querySelector('.box-title');
       const title = titleEl ? inline(titleEl).replace(/\n/g, ' ').trim() : '';
@@ -246,6 +252,16 @@ function blocks(root) {
   }
   flush();
   return out.join('\n\n');
+}
+
+export function tableMd(t) {
+  const rows = [...t.querySelectorAll('tr')];
+  if (!rows.length) return '';
+  const cell = c => (c ? inline(c) : '').replace(/\s*\n\s*/g, ' ').replace(/(^|[^\\])\|/g, '$1\\|').trim();
+  const head = [...rows[0].children];
+  const line = cs => '| ' + cs.join(' | ') + ' |';
+  const sep = head.map(c => ({ center: ':---:', right: '---:', left: ':---' })[c.getAttribute('align') || c.style.textAlign] || '---');
+  return [line(head.map(cell)), line(sep), ...rows.slice(1).map(r => line(head.map((_, i) => cell(r.children[i]))))].join('\n');
 }
 
 export function fromEditor(root, frontMatter = '') {

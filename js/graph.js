@@ -3,7 +3,7 @@
 
 export const PALETTE = ['#F0A35E', '#5FC7B8', '#A98BF0', '#E3B451', '#5FAEE3', '#EC7A9B', '#9CC76A', '#EC6E68', '#8C9BF0', '#8C8A84'];
 
-export function createGraph(canvas, { onOpen }) {
+export function createGraph(canvas, { onOpen, onSelect, onTimeline }) {
   const ctx = canvas.getContext('2d');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let W = 0, H = 0, dpr = 1;
@@ -14,6 +14,7 @@ export function createGraph(canvas, { onOpen }) {
   const sprites = new Map();
   const pointers = new Map();
   let pinch = null, moved = false, downAt = null;
+  let selected = null, tl = null;
 
   const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 
@@ -56,6 +57,8 @@ export function createGraph(canvas, { onOpen }) {
       for (const n of nodes) if (n.group === g) { n.ax = Math.cos(a) * R * (groups.length > 1 ? 1 : 0); n.ay = Math.sin(a) * R * (groups.length > 1 ? 1 : 0); }
     });
     current = currentId ? byId.get(currentId) : null;
+    selected = selected ? byId.get(selected.id) || null : null;
+    if (tl) play();
     pulses = [];
     alpha = old.size ? Math.max(alpha, 0.5) : 1;
     if (!old.size || Math.abs(old.size - nodes.length) > 2) { fitted = false; t0 = performance.now(); }
@@ -119,10 +122,28 @@ export function createGraph(canvas, { onOpen }) {
   }
 
   const matches = n => !query || n.title.toLowerCase().includes(query);
-  const visible = () => true;
+  // Time-lapse: notes appear in the order they were written.
+  const visible = n => !tl || n.rank < tl.shown;
+  function play() {
+    const order = [...nodes].sort((a, b) => (a.when || 0) - (b.when || 0));
+    order.forEach((n, i) => { n.rank = i; n.seen = false; });
+    tl = { start: performance.now() + 400, dur: Math.min(14000, Math.max(5000, nodes.length * 140)), order, shown: 0 };
+    alpha = Math.max(alpha, 0.3); fit(); start();
+  }
+  function stepTimeline(now) {
+    const p = Math.min(1, Math.max(0, (now - tl.start) / tl.dur));
+    const shown = Math.ceil(p * tl.order.length);
+    if (shown !== tl.shown) {
+      for (let i = tl.shown; i < shown; i++) { const n = tl.order[i]; n.born = now; n.flash = now; }
+      tl.shown = shown;
+      const last = tl.order[shown - 1];
+      onTimeline?.({ when: last?.when, span: (tl.order.at(-1)?.when || 0) - (tl.order[0]?.when || 0), count: shown, total: tl.order.length, links: links.filter(l => visible(l.s) && visible(l.t) && !l.tag).length, done: false });
+    }
+    if (p >= 1 && now - tl.start > tl.dur + 1200) { tl = null; onTimeline?.({ done: true }); }
+  }
 
   function focusSet() {
-    const f = hover || drag?.node;
+    const f = hover || drag?.node || selected;
     if (!f) return null;
     const s = new Set([f]); for (const m of adj.get(f) || []) s.add(m);
     return s;
@@ -221,6 +242,7 @@ export function createGraph(canvas, { onOpen }) {
     // links
     ctx.lineCap = 'round';
     for (const l of links) {
+      if (!visible(l.s) || !visible(l.t)) continue;
       const lit = focus && focus.has(l.s) && focus.has(l.t) && (l.s === (hover || drag?.node) || l.t === (hover || drag?.node));
       const dim = (focus && !lit) || (query && !(matches(l.s) || matches(l.t)));
       const { cx, cy } = C(l);
@@ -234,7 +256,7 @@ export function createGraph(canvas, { onOpen }) {
 
     // pulses: little comets that travel along links and make the node they reach flash
     if (!reduced && links.length) {
-      const pool = focus ? links.filter(l => focus.has(l.s) && focus.has(l.t)) : links;
+      const pool = (focus ? links.filter(l => focus.has(l.s) && focus.has(l.t)) : links).filter(l => visible(l.s) && visible(l.t));
       const want = Math.min(focus ? pool.length * 3 : 14 + links.length * 0.45, 110);
       for (let k = 0; k < 2; k++) if (pulses.length < want && Math.random() < 0.7 && pool.length) {
         const l = pool[(Math.random() * pool.length) | 0];
@@ -266,6 +288,7 @@ export function createGraph(canvas, { onOpen }) {
 
     // nodes
     for (const n of nodes) {
+      if (!visible(n)) continue;
       const grow = Math.min(1, Math.max(0, (now - n.born) / 500));
       if (grow <= 0) continue;
       const e = 1 - Math.pow(1 - grow, 3);
@@ -288,7 +311,7 @@ export function createGraph(canvas, { onOpen }) {
         ctx.beginPath(); ctx.arc(n.px, n.py, r * 0.42, 0, 7); ctx.fill();
         ctx.globalAlpha = dim ? 0.15 : 1;
       }
-      if (n === current || n === hover) {
+      if (n === current || n === hover || n === selected) {
         const ph = (now / 1400) % 1;
         ctx.strokeStyle = n.color; ctx.lineWidth = 1.5 / cam.k;
         ctx.globalAlpha = (1 - ph) * (dim ? 0.2 : 0.9);
@@ -304,7 +327,8 @@ export function createGraph(canvas, { onOpen }) {
     ctx.textAlign = 'center'; ctx.textBaseline = 'top';
     ctx.shadowColor = dark ? 'rgba(0,0,0,0.9)' : 'rgba(251,248,241,0.95)'; ctx.shadowBlur = 6;
     for (const n of nodes) {
-      const important = n.isTag || n === hover || n === current || (focus && focus.has(n)) || (query && matches(n));
+      if (!visible(n)) continue;
+      const important = n === selected || n.isTag || n === hover || n === current || (focus && focus.has(n)) || (query && matches(n));
       let a = important ? 1 : Math.min(1, Math.max(0, (cam.k * (0.6 + n.r / 12) - 0.5) * 2.5));
       if (focus && !focus.has(n)) a *= 0.15;
       if (query && !matches(n)) a *= 0.2;
@@ -321,6 +345,7 @@ export function createGraph(canvas, { onOpen }) {
 
   function frame(now) {
     if (alpha > 0.021 || drag) tick();
+    if (tl) stepTimeline(now);
     if (!fitted && (alpha < 0.35 || now - t0 > 1500)) { fitted = true; fit(); }
     if (camTarget) {
       cam.x += (camTarget.x - cam.x) * 0.12; cam.y += (camTarget.y - cam.y) * 0.12; cam.k += (camTarget.k - cam.k) * 0.12;
@@ -362,7 +387,8 @@ export function createGraph(canvas, { onOpen }) {
   const up = e => {
     pointers.delete(e.pointerId);
     if (pointers.size < 2) pinch = null;
-    if (drag?.node && !moved) onOpen(drag.node);
+    if (drag?.node && !moved) (onSelect ? onSelect(drag.node) : onOpen(drag.node));
+    else if (drag?.pan && !moved && e.type === 'pointerup') onSelect?.(null);
     drag = null; downAt = null;
   };
   canvas.addEventListener('pointerup', up);
@@ -375,13 +401,18 @@ export function createGraph(canvas, { onOpen }) {
     const after = toWorld(p.x, p.y);
     cam.x += before.x - after.x; cam.y += before.y - after.y;
   }, { passive: false });
-  canvas.addEventListener('dblclick', () => fit());
+  canvas.addEventListener('dblclick', e => { const p = local(e), n = nodeAt(p.x, p.y); if (n) onOpen(n); else fit(); });
 
   const ro = new ResizeObserver(resize); ro.observe(canvas); resize();
 
   return {
     setData, fit, start, stop,
     setQuery(q) { query = q.trim().toLowerCase(); },
+    select(id) { selected = id ? byId.get(id) || null : null; },
+    node(id) { const n = byId.get(id); return n && { id: n.id, title: n.title, color: n.color, group: n.group, missing: n.missing, isTag: n.isTag }; },
+    neighbours(id) { const n = byId.get(id); return n ? [...(adj.get(n) || [])].map(m => m.id) : []; },
+    play, stopPlay() { if (tl) { tl = null; onTimeline?.({ done: true }); } },
+    get playing() { return !!tl; },
     focusOn(id) {
       const n = byId.get(id); if (n) camTarget = { x: n.x, y: n.y, k: Math.max(cam.k, 1.4) };
     },

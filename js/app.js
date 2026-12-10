@@ -3,6 +3,9 @@ import { parseLinks, parseTags } from './md.js';
 import { createEditor } from './editor.js';
 import { createGraph, PALETTE } from './graph.js';
 import { importPaths } from './paths.js';
+import { createMoney } from './money.js';
+import { withOffline } from './offline.js';
+let money = null;
 
 const $ = s => document.querySelector(s);
 const el = (tag, attrs = {}, ...kids) => {
@@ -253,7 +256,7 @@ function treeMenu(e) {
 function showView(v) {
   state.view = v;
   document.body.dataset.view = v;
-  for (const [id, views] of [['m-notes', ['home', 'note']], ['m-graph', ['graph']]]) $('#' + id).classList.toggle('on', views.includes(v));
+  for (const [id, views] of [['m-notes', ['home', 'note']], ['m-graph', ['graph']], ['m-money', ['money']]]) $('#' + id).classList.toggle('on', views.includes(v));
   if (v === 'graph') { graph.start(); updateGraph(); } else graph.stop();
   closeRailOnMobile();
 }
@@ -265,7 +268,57 @@ const editor = createEditor($('#editor'), {
   onChange: () => { if (!state.current) return; setStatus('Saving…'); scheduleSave(); },
   onOpen: target => target.startsWith('#') ? ($('#search').value = target, renderTree(), openRail()) : followLink(target),
   onPickNote: (text, done) => openPalette({ pick: true, initial: text, done }),
+  onImage: uploadImage,
+  fileUrl,
 });
+
+// ---------- pictures ----------
+// Kept on this device too (Cache Storage), so pictures still show when offline.
+const fileUrls = new Map();
+const fileKey = name => new Request(location.origin + '/__files/' + encodeURIComponent(name));
+function fileUrl(name) {
+  if (!fileUrls.has(name)) {
+    const p = (async () => {
+      const box = await caches.open('vault-files');
+      let blob;
+      try {
+        blob = await state.store.download(name);
+        box.put(fileKey(name), new Response(blob)).catch(() => {});
+      } catch (e) {
+        const hit = await box.match(fileKey(name));
+        if (!hit) throw e;
+        blob = await hit.blob();
+      }
+      return URL.createObjectURL(blob);
+    })();
+    p.catch(() => fileUrls.delete(name));
+    fileUrls.set(name, p);
+  }
+  return fileUrls.get(name);
+}
+async function shrink(file) {
+  if (file.size < 1.5e6 || /gif|svg/.test(file.type)) return file;
+  try {
+    const bmp = await createImageBitmap(file);
+    const k = Math.min(1, 2200 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    const out = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.86));
+    return out && out.size < file.size ? out : file;
+  } catch { return file; }
+}
+async function uploadImage(file) {
+  const blob = await shrink(file);
+  const ext = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp', 'image/svg+xml': 'svg' }[blob.type] || 'png';
+  const d = new Date(), pad = n => String(n).padStart(2, '0');
+  const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  const name = `Pasted image ${stamp}${Math.random().toString(36).slice(2, 5)}.${ext}`;
+  try { await state.store.upload(name, blob); }
+  catch (e) { toast(navigator.onLine ? 'Couldn’t add the picture: ' + e.message : 'Pictures need a connection. Try again when you’re online.'); throw e; }
+  fileUrls.set(name, Promise.resolve(URL.createObjectURL(blob)));
+  caches.open('vault-files').then(b => b.put(fileKey(name), new Response(blob))).catch(() => {});
+  return name;
+}
 
 function openNote(path) {
   const note = state.notes.get(path);
@@ -280,6 +333,7 @@ function openNote(path) {
   document.title = titleOf(path) + ' · Vault';
   $('#main').scrollTop = 0;
   if (!note.content.trim()) requestAnimationFrame(() => titleOf(path).startsWith('Untitled') ? $('#title').select() : editor.focusEnd());
+  if (state.findAfterOpen) requestAnimationFrame(showFound);
 }
 
 function paintCrumb() {
@@ -368,6 +422,16 @@ function renderHome() {
 
 // ---------- graph ----------
 const graph = createGraph($('#graph-canvas'), {
+  onSelect: n => {
+    if (n?.isTag) { graph.select(null); return graphCard(null), $('#search').value = '#' + n.title, renderTree(), openRail(); }
+    graph.select(n?.id); graphCard(n);
+  },
+  onTimeline: t => {
+    const w = $('#g-when');
+    if (t.done) { w.hidden = true; $('#g-play').classList.remove('on'); paintGraphCount(); return; }
+    w.hidden = false;
+    w.replaceChildren(el('b', {}, t.when ? new Date(t.when).toLocaleDateString(undefined, t.span < 90 * 864e5 ? { day: 'numeric', month: 'short', year: 'numeric' } : { month: 'short', year: 'numeric' }) : '…'), el('span', {}, `${t.count} of ${t.total} · ${t.links} links`));
+  },
   onOpen: n => {
     if (n.isTag) { $('#search').value = '#' + n.title; renderTree(); openRail(); return; }
     if (n.missing) return followLink(n.title);
@@ -382,7 +446,7 @@ function updateGraph() {
   for (const n of state.notes.values()) {
     const g = group(n.path);
     if (o.hidden.has(g)) continue;
-    nodes.set(n.path, { id: n.path, title: titleOf(n.path), group: g, color: color(g) });
+    nodes.set(n.path, { id: n.path, title: titleOf(n.path), group: g, color: color(g), when: writtenAt(n) });
   }
   for (const n of state.notes.values()) {
     if (!nodes.has(n.path)) continue;
@@ -408,13 +472,63 @@ function updateGraph() {
   }
   if (!o.orphans) { const linked = new Set(links.flatMap(l => [l.s, l.t])); list = list.filter(n => linked.has(n.id)); }
   graph.setData(list, links, state.current);
-  const groups = [...new Set([...state.notes.keys()].map(group))].sort();
-  $('#legend').replaceChildren(...groups.map(g => el('button', {
-    class: 'chip' + (o.hidden.has(g) ? ' off' : ''), style: `--c:${color(g)}`,
-    onclick: () => { o.hidden.has(g) ? o.hidden.delete(g) : o.hidden.add(g); updateGraph(); },
-  }, el('span', { class: 'dot' }), g === '/' ? 'Top level' : g)));
-  $('#graph-count').textContent = `${list.filter(n => !n.isTag && !n.missing).length} notes · ${links.filter(l => !l.tag).length} links`;
+  // Legend: tap a folder to hide or show it, double-tap to see only that folder.
+  const counts = new Map(); for (const p of state.notes.keys()) counts.set(group(p), (counts.get(group(p)) || 0) + 1);
+  const groups = [...counts.keys()].sort();
+  let tapTimer = null;
+  const chips = groups.map(g => el('button', {
+    class: 'chip' + (o.hidden.has(g) ? ' off' : ''), style: `--c:${color(g)}`, title: 'Tap: hide or show · Double-tap: only this folder',
+    onclick: () => { clearTimeout(tapTimer); tapTimer = setTimeout(() => { o.hidden.has(g) ? o.hidden.delete(g) : o.hidden.add(g); updateGraph(); }, 220); },
+    ondblclick: () => {
+      clearTimeout(tapTimer);
+      const only = groups.every(x => x === g ? !o.hidden.has(x) : o.hidden.has(x));
+      o.hidden = new Set(only ? [] : groups.filter(x => x !== g)); updateGraph();
+    },
+  }, [el('span', { class: 'dot' }), g === '/' ? 'Top level' : g, el('small', {}, String(counts.get(g)))]));
+  if (o.hidden.size) chips.unshift(el('button', { class: 'chip all', onclick: () => { o.hidden.clear(); updateGraph(); } }, 'Show all'));
+  $('#legend').replaceChildren(...chips);
+  state.graphCount = `${list.filter(n => !n.isTag && !n.missing).length} notes · ${links.filter(l => !l.tag).length} links`;
+  paintGraphCount();
+  const sel = $('#g-card').dataset.id;
+  if (sel) { const n = list.find(x => x.id === sel); n ? (graph.select(sel), graphCard(n)) : (graph.select(null), graphCard(null)); }
 }
+function paintGraphCount() { $('#graph-count').textContent = state.graphCount || ''; }
+
+// When a note was first written: its "created"/"date" property if it has one, else its last change.
+function writtenAt(n) {
+  const fm = /^---\n([\s\S]*?)\n---/.exec(n.content)?.[1] || '';
+  const m = /^(?:created|date|created_at)\s*:\s*["']?(\d{4}-\d\d-\d\d[^"'\n]*)/mi.exec(fm);
+  const t = m ? Date.parse(m[1]) : NaN;
+  return Number.isFinite(t) ? t : (n.mtime || 0);
+}
+
+// Tap a point in the graph: a small card with a peek at the note.
+function graphCard(n) {
+  const card = $('#g-card');
+  if (!n) { card.hidden = true; delete card.dataset.id; return; }
+  card.dataset.id = n.id; card.hidden = false;
+  const close = el('button', { class: 'g-x', title: 'Close', onclick: () => { graph.select(null); graphCard(null); } }, svgIcon('i-close'));
+  if (n.missing) {
+    card.replaceChildren(close, el('div', { class: 'g-folder' }, [el('span', { class: 'dot', style: `--c:${n.color}` }), 'Not written yet']),
+      el('h3', {}, n.title), el('p', { class: 'g-snip' }, 'Other notes link here, but this note doesn’t exist yet.'),
+      el('div', { class: 'g-acts' }, el('button', { class: 'btn primary', onclick: () => followLink(n.title) }, 'Create it')));
+    return;
+  }
+  const note = state.notes.get(n.id);
+  const lines = plainText(note).split('\n').map(l => l.trim()).filter(l => l && !/^([-*_])\1{2,}$/.test(l));
+  if (lines[0] && lines[0].replace(/^[^\p{L}\p{N}]+/u, '').toLowerCase() === n.title.toLowerCase()) lines.shift();
+  const text = lines.join(' ').replace(/\s+/g, ' ');
+  const near = graph.neighbours(n.id).map(id => ({ id, title: id.startsWith('missing:') ? id.slice(8) : titleOf(id) }));
+  const nLinks = near.length;
+  card.replaceChildren(close,
+    el('div', { class: 'g-folder' }, [el('span', { class: 'dot', style: `--c:${n.color}` }), n.group === '/' ? 'Top level' : folderOf(n.id)]),
+    el('h3', {}, n.title),
+    el('p', { class: 'g-meta' }, `${words(note.content)} words · ${nLinks} link${nLinks === 1 ? '' : 's'} · edited ${ago(note.mtime)}`),
+    el('p', { class: 'g-snip' }, text ? text.slice(0, 240) + (text.length > 240 ? '…' : '') : 'Empty note.'),
+    near.length ? el('div', { class: 'g-near' }, near.slice(0, 8).map(m => el('button', { onclick: () => { graph.select(m.id); graph.focusOn(m.id); const x = graph.node?.(m.id); graphCard(x || { id: m.id, title: m.title, color: n.color, group: m.id.includes('/') ? m.id.split('/')[0] : '/', missing: m.id.startsWith('missing:') }); } }, m.title))) : '',
+    el('div', { class: 'g-acts' }, el('button', { class: 'btn primary', onclick: () => { location.hash = '#/' + encodeURIComponent(n.id); } }, 'Open note')));
+}
+function svgIcon(id) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); const u = document.createElementNS('http://www.w3.org/2000/svg', 'use'); u.setAttribute('href', '#' + id); s.append(u); return s; }
 
 // ---------- palette (find / create / pick a note to link) ----------
 function openPalette({ pick = false, initial = '', done } = {}) {
@@ -424,16 +538,21 @@ function openPalette({ pick = false, initial = '', done } = {}) {
   const paint = () => {
     const q = input.value.trim().toLowerCase();
     const all = [...state.notes.values()].sort((a, b) => (b.mtime || 0) - (a.mtime || 0));
-    items = (q ? all.filter(n => titleOf(n.path).toLowerCase().includes(q) || folderOf(n.path).toLowerCase().includes(q)) : all).slice(0, 12).map(n => n.path);
-    if (q && !items.some(p => titleOf(p).toLowerCase() === q)) items.push({ create: input.value.trim() });
+    const byTitle = (q ? all.filter(n => titleOf(n.path).toLowerCase().includes(q) || folderOf(n.path).toLowerCase().includes(q)) : all).slice(0, pick ? 12 : 6);
+    items = byTitle.map(n => n.path);
+    if (!pick && q.length >= 2) items.push(...searchText(q, new Set(items)).slice(0, 14));
+    if (q && !items.some(p => typeof p === 'string' && titleOf(p).toLowerCase() === q)) items.push({ create: input.value.trim() });
     sel = Math.max(0, Math.min(sel, items.length - 1));
     list.replaceChildren(...items.map((p, i) => el('li', { class: i === sel ? 'on' : '', onmousedown: e => { e.preventDefault(); sel = i; go(); } },
-      typeof p === 'string' ? [el('span', {}, titleOf(p)), el('small', {}, folderOf(p))] : [el('span', { class: 'new' }, pick ? 'New note ' : 'Create '), el('b', {}, p.create)])));
+      typeof p === 'string' ? [el('span', {}, titleOf(p)), el('small', {}, folderOf(p))]
+        : p.hit ? [el('div', { class: 'hit' }, [el('span', {}, titleOf(p.hit)), el('small', {}, folderOf(p.hit)), el('p', { class: 'snip' }, snipNodes(p.snip, p.words))])]
+        : [el('span', { class: 'new' }, pick ? 'New note ' : 'Create '), el('b', {}, p.create)])));
   };
   let finished = false;
   const go = () => {
     const it = items[sel]; finished = true; d.close();
     if (!it) return pick && done?.(null);
+    if (it.hit) { state.findAfterOpen = it.words; location.hash = '#/' + encodeURIComponent(it.hit); if (state.current === it.hit) showFound(); return; }
     const title = typeof it === 'string' ? titleOf(it) : it.create;
     if (pick) return done(title);
     if (typeof it === 'string') location.hash = '#/' + encodeURIComponent(it);
@@ -447,6 +566,63 @@ function openPalette({ pick = false, initial = '', done } = {}) {
     if (e.key === 'Enter') { e.preventDefault(); go(); }
   };
   paint(); d.showModal(); input.focus(); input.select();
+}
+
+// ---------- search inside notes ----------
+const plainCache = new Map();
+function plainText(n) {
+  const c = plainCache.get(n.path);
+  if (c && c.mtime === n.mtime && c.len === n.content.length) return c.text;
+  const text = n.content.replace(/^---\n[\s\S]*?\n---\n?/, '').replace(/%%[\s\S]*?%%/g, ' ')
+    .replace(/!?\[\[([^\]|#]*)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]/g, (_, a, b) => b || a)
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^\s*> \[![^\]]*\][+-]?/gm, '')
+    .replace(/==|\*\*|__|`|^#{1,6}\s+|^\s*[-*+] \[[ xX]\] |^\s*>\s?/gm, '').replace(/[ \t]+/g, ' ');
+  plainCache.set(n.path, { mtime: n.mtime, len: n.content.length, text });
+  return text;
+}
+function searchText(q, skip) {
+  const words = q.split(/\s+/).filter(w => w.length > 1);
+  if (!words.length) return [];
+  const out = [];
+  for (const n of state.notes.values()) {
+    if (skip.has(n.path)) continue;
+    const t = plainText(n), low = t.toLowerCase();
+    if (!words.every(w => low.includes(w))) continue;
+    const at = low.indexOf(words[0]);
+    const line = low.lastIndexOf('\n', at) + 1;
+    let from = Math.max(line, at - 60);
+    if (from > line) { const sp = t.indexOf(' ', from); if (sp >= 0 && sp < at) from = sp + 1; }
+    const to = Math.min(t.length, at + 90);
+    let snip = t.slice(from, to).split('\n').join(' ').trim();
+    if (from > 0 && t[from - 1] !== '\n') snip = '…' + snip;
+    if (to < t.length) snip += '…';
+    const score = words.reduce((a, w) => a + low.split(w).length - 1, 0);
+    out.push({ hit: n.path, snip, words, score });
+  }
+  return out.sort((a, b) => b.score - a.score);
+}
+function snipNodes(snip, words) {
+  const re = new RegExp('(' + words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi');
+  return snip.split(re).map((part, i) => i % 2 ? el('mark', {}, part) : document.createTextNode(part));
+}
+// After opening a search result: scroll to the first match and light it up.
+function showFound() {
+  const words = state.findAfterOpen; state.findAfterOpen = null;
+  if (!words?.length) return;
+  const root = $('#editor'), ranges = [];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node; (node = walker.nextNode());) {
+    const low = node.data.toLowerCase();
+    for (const w of words) for (let i = low.indexOf(w); i >= 0; i = low.indexOf(w, i + w.length)) {
+      const r = document.createRange(); r.setStart(node, i); r.setEnd(node, i + w.length); ranges.push(r);
+    }
+  }
+  if (!ranges.length) return;
+  ranges[0].startContainer.parentElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  if (window.CSS?.highlights && window.Highlight) {
+    CSS.highlights.set('found', new Highlight(...ranges));
+    setTimeout(() => CSS.highlights.delete('found'), 4000);
+  }
 }
 
 // ---------- settings ----------
@@ -495,6 +671,11 @@ async function route() {
   closeMenu();
   const h = decodeURIComponent(location.hash.slice(1));
   if (h === 'graph') { showView('graph'); return; }
+  if (h === 'money') {
+    state.current = null; renderTree(); document.title = 'Money · Vault'; showView('money');
+    money ||= createMoney($('#money-view'), { store: state.store, toast });
+    money.show(); return;
+  }
   if (h.startsWith('/') && state.notes.has(h.slice(1))) { openNote(h.slice(1)); return; }
   state.current = null; renderTree();
   document.title = 'Vault';
@@ -508,6 +689,7 @@ function wire() {
   $('#m-notes').onclick = () => { location.hash = ''; };
   $('#m-graph').onclick = () => { location.hash = state.view === 'graph' && state.current ? '#/' + encodeURIComponent(state.current) : '#graph'; };
   $('#m-today').onclick = openToday;
+  $('#m-money').onclick = () => { location.hash = '#money'; };
   $('#home-new').onclick = () => newNote('');
   $('#home-graph').onclick = () => { location.hash = '#graph'; };
   $('#settings-btn').onclick = $('#me').onclick = () => { paintSettings(); $('#settings').showModal(); };
@@ -550,6 +732,11 @@ function wire() {
     b.onclick = () => { state.graphOpts[k] = !state.graphOpts[k]; b.classList.toggle('on', state.graphOpts[k]); updateGraph(); };
   }
   $('#g-fit').onclick = () => graph.fit();
+  $('#g-play').onclick = () => {
+    if (graph.playing) return graph.stopPlay();
+    graph.select(null); graphCard(null); $('#g-play').classList.add('on'); graph.play();
+  };
+  addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#g-card').hidden) { graph.select(null); graphCard(null); } });
 
   $('#sign-out').onclick = async () => {
     if (!confirm('Sign out of Vault on this device? Your notes stay safe in Supabase.')) return;
@@ -595,9 +782,21 @@ async function signInScreen() {
   });
 }
 
+// ---------- offline ----------
+let wasOffline = false;
+function showSync(offline, waiting) {
+  const b = $('#sync');
+  b.hidden = !offline && !waiting;
+  b.textContent = offline ? (waiting ? `Offline · ${waiting} change${waiting > 1 ? 's' : ''} waiting` : 'Offline') : waiting ? 'Syncing…' : '';
+  b.title = offline ? 'No connection to Supabase. You can keep writing: changes are kept on this device and sent when you are back online.' : '';
+  if (wasOffline && !offline && !waiting) toast('Back online. Everything is saved.');
+  if (!wasOffline && offline) toast('Offline. Keep writing — changes will sync later.');
+  wasOffline = offline;
+}
+
 // ---------- boot ----------
 async function boot() {
-  state.store = (await restore()) || (await signInScreen());
+  state.store = withOffline((await restore()) || (await signInScreen()), showSync);
   document.body.dataset.view = 'loading';
   const email = state.store.email;
   $('#who').textContent = email;
@@ -617,7 +816,7 @@ async function boot() {
 applyTheme();
 wire();
 boot();
-if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+if ('serviceWorker' in navigator && location.protocol !== 'file:' && !/^(localhost|127.0.0.1)$/.test(location.hostname)) {
   navigator.serviceWorker.register('./sw.js').then(reg => {
     reg.addEventListener('updatefound', () => {
       const w = reg.installing;

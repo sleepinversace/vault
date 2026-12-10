@@ -3,11 +3,11 @@
 //   select text  toolbar: bold, italic, highlight, link, heading, list, box
 //   quick starts "# " heading, "- " list, "[] " tick box, "> " quote, "!! " box
 // Everything is saved back to Markdown by md.js.
-import { toEditor, fromEditor, BOX_KINDS } from './md.js';
+import { toEditor, fromEditor, tableMd, BOX_KINDS } from './md.js';
 
 const KIND_LABEL = { note: 'Note', info: 'Info', tip: 'Tip', success: 'Done', question: 'Question', warning: 'Careful', danger: 'Problem', example: 'Example', quote: 'Quote', abstract: 'Summary' };
 
-export function createEditor(root, { resolve, titles, onChange, onOpen, onPickNote }) {
+export function createEditor(root, { resolve, titles, onChange, onOpen, onPickNote, onImage, fileUrl }) {
   let frontMatter = '', loading = false;
   document.execCommand('defaultParagraphSeparator', false, 'p');
 
@@ -21,6 +21,7 @@ export function createEditor(root, { resolve, titles, onChange, onOpen, onPickNo
     const r = toEditor(markdown, resolve);
     frontMatter = r.frontMatter;
     root.innerHTML = r.html;
+    decorate(root);
     loading = false;
     closePop(); hideBar();
   }
@@ -57,19 +58,125 @@ export function createEditor(root, { resolve, titles, onChange, onOpen, onPickNo
   });
   root.addEventListener('dblclick', e => {
     const lock = e.target.closest('.locked');
-    if (!lock) return;
-    // Tables / code: edit as plain text in place.
+    if (lock) rawEdit(lock, lock.dataset.md);
+  });
+  // Code (or a table, on request): edit as plain text in place, shown nicely again on leaving.
+  function rawEdit(el, md) {
     const pre = document.createElement('pre');
-    pre.className = 'raw'; pre.contentEditable = 'true'; pre.textContent = lock.dataset.md;
+    pre.className = 'raw'; pre.contentEditable = 'true'; pre.textContent = md;
     pre.dataset.raw = '1';
-    lock.replaceWith(pre); pre.focus();
+    el.replaceWith(pre); pre.focus();
     pre.addEventListener('blur', () => {
-      const d = document.createElement('div');
-      d.className = 'locked'; d.contentEditable = 'false'; d.dataset.md = pre.textContent;
-      d.innerHTML = toEditor(pre.textContent, resolve).html;
-      const inner = d.querySelector('.locked'); if (inner) d.innerHTML = inner.innerHTML;
-      pre.replaceWith(d); changed();
+      const t = document.createElement('div');
+      t.innerHTML = toEditor(pre.textContent, resolve).html;
+      decorate(t);
+      pre.replaceWith(...t.childNodes); changed();
     }, { once: true });
+  }
+
+  // ---------- tables ----------
+  const TOOLS = [['row', '+ Row'], ['col', '+ Column'], ['delrow', '− Row'], ['delcol', '− Column'], ['text', 'Edit as text']];
+  let lastCell = null;
+  function decorate(scope) {
+    for (const t of scope.querySelectorAll('.tbl')) {
+      if (t.querySelector('.tbl-tools')) continue;
+      const bar = document.createElement('div'); bar.className = 'tbl-tools';
+      for (const [act, label] of TOOLS) {
+        const b = document.createElement('button'); b.type = 'button'; b.dataset.act = act; b.textContent = label; bar.append(b);
+      }
+      t.append(bar);
+    }
+    for (const p of scope.querySelectorAll('.pic[data-file]')) showPic(p);
+  }
+  const newCell = tag => { const c = document.createElement(tag); c.contentEditable = 'true'; return c; };
+  const cellsOf = tr => [...tr.children].filter(c => c.matches('td,th'));
+  const rowsOf = t => [...t.querySelectorAll('tr')];
+  function addRow(t, after) {
+    const n = cellsOf(rowsOf(t)[0]).length, tr = document.createElement('tr');
+    for (let i = 0; i < n; i++) tr.append(newCell('td'));
+    let body = t.querySelector('tbody');
+    if (!body) { body = document.createElement('tbody'); t.querySelector('table').append(body); }
+    if (after && after.parentNode === body) after.after(tr); else body.prepend(tr);
+    return tr;
+  }
+  document.addEventListener('selectionchange', () => { const c = closest(sel().anchorNode, 'td,th'); if (c && root.contains(c)) lastCell = c; });
+  root.addEventListener('mousedown', e => {
+    const b = e.target.closest('.tbl-tools button'); if (!b) return;
+    e.preventDefault();
+    const t = b.closest('.tbl');
+    const here = closest(sel().anchorNode, 'td,th');
+    const cell = here && t.contains(here) ? here : lastCell && t.contains(lastCell) ? lastCell : t.querySelector('td,th');
+    const tr = cell.parentNode, ci = cellsOf(tr).indexOf(cell);
+    let focus = null;
+    if (b.dataset.act === 'row') focus = cellsOf(addRow(t, tr.closest('thead') ? null : tr))[ci];
+    if (b.dataset.act === 'col') for (const r of rowsOf(t)) { const c = newCell(r.closest('thead') ? 'th' : 'td'); cellsOf(r)[ci].after(c); if (r === tr) focus = c; }
+    if (b.dataset.act === 'delrow') {
+      if (tr.closest('thead')) { for (const c of cellsOf(tr)) c.textContent = ''; focus = cell; }
+      else { const near = tr.previousElementSibling || tr.nextElementSibling; tr.remove(); focus = near ? cellsOf(near)[ci] : t.querySelector('th'); }
+    }
+    if (b.dataset.act === 'delcol') {
+      if (cellsOf(tr).length < 2) { const p = document.createElement('p'); p.append(document.createElement('br')); t.replaceWith(p); caretIn(p); changed(); return; }
+      for (const r of rowsOf(t)) cellsOf(r)[ci]?.remove();
+      focus = cellsOf(tr)[Math.max(0, ci - 1)];
+    }
+    if (b.dataset.act === 'text') { rawEdit(t, tableMd(t)); return; }
+    if (focus) { focus.focus(); caretIn(focus, true); }
+    changed();
+  });
+  // Inside a cell: Tab / Enter move between cells (and add a row at the end), never break the table.
+  root.addEventListener('keydown', e => {
+    const cell = e.target.closest?.('td,th');
+    if (!cell || !root.contains(cell) || (pick && !pop.hidden)) return;
+    if (e.key !== 'Tab' && e.key !== 'Enter') return;
+    e.preventDefault(); e.stopPropagation();
+    const t = cell.closest('.tbl'), all = [...t.querySelectorAll('td,th')], tr = cell.parentNode, ci = cellsOf(tr).indexOf(cell);
+    let next;
+    if (e.key === 'Tab') next = all[all.indexOf(cell) + (e.shiftKey ? -1 : 1)] || (e.shiftKey ? null : cellsOf(addRow(t, tr.closest('thead') ? null : tr))[0]);
+    else {
+      const rows = rowsOf(t), below = rows[rows.indexOf(tr) + 1];
+      next = below ? cellsOf(below)[ci] : cellsOf(addRow(t, tr))[ci];
+    }
+    if (next) { next.focus(); caretIn(next, true); changed(); }
+  }, true);
+  function newTable(p) {
+    const t = document.createElement('div');
+    t.innerHTML = toEditor('|  |  |\n| --- | --- |\n|  |  |\n', resolve).html;
+    decorate(t);
+    const tbl = t.firstElementChild;
+    const after = document.createElement('p'); after.append(document.createElement('br'));
+    p.replaceWith(tbl, after);
+    const first = tbl.querySelector('th'); first.focus(); caretIn(first);
+  }
+
+  // ---------- pictures ----------
+  function showPic(span) {
+    const name = span.dataset.file; if (!name || !fileUrl) return;
+    span.classList.add('loading');
+    fileUrl(name).then(url => {
+      const img = new Image(); img.src = url; img.alt = span.textContent; img.draggable = false;
+      span.replaceChildren(img); span.classList.remove('loading'); span.classList.add('ready');
+    }).catch(() => { span.classList.remove('loading'); span.classList.add('missing'); span.title = 'This picture isn’t in your Vault storage'; });
+  }
+  async function addImages(files, range) {
+    for (const f of files) {
+      const span = document.createElement('span');
+      span.className = 'att pic loading'; span.contentEditable = 'false'; span.dataset.md = ''; span.textContent = 'Adding picture…';
+      if (range && inRoot(range.startContainer) && !range.startContainer.parentElement?.closest('.tbl')) { range.insertNode(span); range.setStartAfter(span); range.collapse(true); }
+      else root.append(span);
+      try {
+        const name = await onImage(f);
+        span.dataset.md = `![[${name}]]`; span.dataset.file = name; span.textContent = name;
+        showPic(span); changed();
+      } catch (err) { span.remove(); }
+    }
+  }
+  root.addEventListener('dragover', e => { if ([...e.dataTransfer.items].some(i => i.kind === 'file')) e.preventDefault(); });
+  root.addEventListener('drop', e => {
+    const files = [...e.dataTransfer.files].filter(f => f.type.startsWith('image/'));
+    if (!files.length || !onImage) return;
+    e.preventDefault();
+    const r = document.caretRangeFromPoint?.(e.clientX, e.clientY) || (sel().rangeCount ? sel().getRangeAt(0) : null);
+    addImages(files, r);
   });
 
   function cycleKind(box) {
@@ -253,7 +360,7 @@ export function createEditor(root, { resolve, titles, onChange, onOpen, onPickNo
     }
     if (e.key === 'Backspace' && p && p.parentNode === root && atStart(p, s)) {
       const h = p.previousElementSibling; // keep the browser from merging into a box/list oddly
-      if (h?.classList.contains('box') || h?.classList.contains('locked')) { e.preventDefault(); if (empty(p)) { p.remove(); changed(); } return; }
+      if (h?.classList.contains('box') || h?.classList.contains('locked') || h?.classList.contains('tbl')) { e.preventDefault(); if (empty(p)) { p.remove(); changed(); } return; }
     }
   });
   function atStart(el, s) {
@@ -269,8 +376,9 @@ export function createEditor(root, { resolve, titles, onChange, onOpen, onPickNo
     const block = paraOf(node); if (!block || block.firstChild !== node) return false;
     const before = node.data.slice(0, s.anchorOffset);
     if (!/[  ]$/.test(before)) return false;
-    const rule = { '#': 'h1', '##': 'h2', '###': 'h3', '-': 'ul', '*': 'ul', '1.': 'ol', '[]': 'task', '>': 'blockquote', '!!': 'box' }[before.slice(0, -1)];
+    const rule = { '#': 'h1', '##': 'h2', '###': 'h3', '-': 'ul', '*': 'ul', '1.': 'ol', '[]': 'task', '>': 'blockquote', '!!': 'box', '||': 'table' }[before.slice(0, -1)];
     if (!rule) return false;
+    if (rule === 'table') { node.data = node.data.slice(before.length); newTable(block); changed(); return true; }
     node.data = node.data.slice(before.length);
     setBlock(block, rule);
     return true;
@@ -356,8 +464,11 @@ export function createEditor(root, { resolve, titles, onChange, onOpen, onPickNo
 
   // Paste as plain text (keeps notes clean); a pasted URL over selected text becomes a link.
   root.addEventListener('paste', e => {
+    const pics = [...e.clipboardData.files].filter(f => f.type.startsWith('image/'));
+    if (pics.length && onImage) { e.preventDefault(); addImages(pics, sel().rangeCount ? sel().getRangeAt(0) : null); return; }
     e.preventDefault();
-    const text = e.clipboardData.getData('text/plain');
+    let text = e.clipboardData.getData('text/plain');
+    if (e.target.closest?.('td,th')) text = text.replace(/\s*\n\s*/g, ' ');
     const s = sel();
     if (/^https?:\/\/\S+$/.test(text.trim()) && !s.isCollapsed) document.execCommand('createLink', false, text.trim());
     else document.execCommand('insertText', false, text);
@@ -366,6 +477,6 @@ export function createEditor(root, { resolve, titles, onChange, onOpen, onPickNo
   return {
     load, value, refreshLinks,
     focusEnd() { root.focus(); const r = document.createRange(); r.selectNodeContents(root); r.collapse(false); sel().removeAllRanges(); sel().addRange(r); },
-    isEmpty: () => !root.textContent.trim() && !root.querySelector('.locked,.link,img'),
+    isEmpty: () => !root.textContent.trim() && !root.querySelector('.locked,.link,img,.tbl,.pic'),
   };
 }

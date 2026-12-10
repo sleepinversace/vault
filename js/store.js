@@ -71,7 +71,8 @@ export async function restore() {
   const cfg = (await config.get()) || (await fromOldVersion());
   if (!cfg?.session) return null;
   const s = new Store(cfg);
-  try { await s.token(); return s; } catch { return null; }
+  // With no internet the sign-in can't be renewed yet — keep it and work offline.
+  try { await s.token(); return s; } catch (e) { return e instanceof TypeError || !navigator.onLine ? s : null; }
 }
 
 export class Store {
@@ -105,6 +106,23 @@ export class Store {
     return opts.method && opts.method !== 'GET' ? null : res.json();
   }
 
+  // Pictures live in the private "files" bucket, in a folder named after your account.
+  fileUrlFor(name, read = false) {
+    return `${this.cfg.url}/storage/v1/object/${read ? 'authenticated/' : ''}files/${this.cfg.session.user.id}/${encodeURIComponent(name)}`;
+  }
+  async upload(name, blob) {
+    const res = await fetch(this.fileUrlFor(name), {
+      method: 'POST', body: blob,
+      headers: { apikey: this.cfg.key, Authorization: 'Bearer ' + await this.token(), 'Content-Type': blob.type || 'application/octet-stream', 'x-upsert': 'true' },
+    });
+    if (!res.ok) { const b = await res.json().catch(() => ({})); throw new Error(b.message || b.error || `Upload failed (${res.status})`); }
+  }
+  async download(name) {
+    const res = await fetch(this.fileUrlFor(name, true), { headers: { apikey: this.cfg.key, Authorization: 'Bearer ' + await this.token() } });
+    if (!res.ok) throw new Error(`Not found (${res.status})`);
+    return res.blob();
+  }
+
   async all(table, select) {
     const out = [];
     for (let from = 0; ; from += 1000) {
@@ -136,6 +154,27 @@ export class Store {
   async removeFolder(name) {
     await this.api('folders?name=eq.' + encodeURIComponent(name), { method: 'DELETE' });
     await this.api('folders?name=like.' + encodeURIComponent(name + '/*'), { method: 'DELETE' });
+  }
+
+  // ---- money ----
+  moneyAll() { return this.all('money_tx', 'id,date,description,amount,balance,category,seq'); }
+  async moneyAdd(rows) {
+    const uid = this.cfg.session.user.id;
+    for (let i = 0; i < rows.length; i += 500) {
+      await this.api('money_tx?on_conflict=user_id,id', {
+        method: 'POST',
+        headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' },
+        body: JSON.stringify(rows.slice(i, i + 500).map(r => ({ ...r, user_id: uid }))),
+      });
+    }
+  }
+  async moneySettings() { return (await this.api('money_settings?select=data'))[0]?.data || {}; }
+  async saveMoneySettings(data) {
+    await this.api('money_settings?on_conflict=user_id', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify({ user_id: this.cfg.session.user.id, data }),
+    });
   }
 }
 

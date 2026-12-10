@@ -33,7 +33,9 @@
   <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 7h11M9 12h11M9 17h11"/><circle cx="4.5" cy="7" r="1" fill="currentColor"/><circle cx="4.5" cy="12" r="1" fill="currentColor"/><circle cx="4.5" cy="17" r="1" fill="currentColor"/></symbol>
   <symbol id="i-box" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="3"/><path d="M7.5 9.5h6"/></symbol>
   <symbol id="i-out" viewBox="0 0 24 24"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 16l-4-4 4-4M6 12h10"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></symbol>
   <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-money" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18"/><path d="M15.5 14.5h2.5"/></symbol>
 </svg>
 
 <!-- ============ sign in ============ -->
@@ -62,6 +64,7 @@
 <aside id="rail">
   <header class="rail-head">
     <div class="brand"><span class="mark" aria-hidden="true"></span><span>Vault</span></div>
+    <span id="sync" class="sync" hidden></span>
     <button class="icon" id="new" title="New note (Ctrl+Alt+N)"><svg><use href="#i-plus"/></svg></button>
   </header>
   <button class="find" id="find"><svg><use href="#i-search"/></svg><span>Find or create…</span><kbd>Ctrl K</kbd></button>
@@ -69,6 +72,7 @@
     <button id="m-notes" class="mode"><svg><use href="#i-notes"/></svg>Notes</button>
     <button id="m-graph" class="mode"><svg><use href="#i-graph"/></svg>Graph</button>
     <button id="m-today" class="mode"><svg><use href="#i-today"/></svg>Today</button>
+    <button id="m-money" class="mode"><svg><use href="#i-money"/></svg>Money</button>
   </nav>
   <div class="filter"><input id="search" type="search" placeholder="Filter notes or #tag" autocomplete="off" spellcheck="false"></div>
   <nav id="tree" aria-label="Notes"></nav>
@@ -108,10 +112,16 @@
         <button id="g-tags" title="Show tags as points">Tags</button>
         <button id="g-orphans" title="Show notes with no links">Loners</button>
         <button id="g-fit" title="Fit everything (double-click)">Fit</button>
+        <button id="g-play" title="Watch your notes and links grow, in the order you wrote them"><svg><use href="#i-play"/></svg>Time-lapse</button>
       </div>
     </div>
+    <div id="g-when" hidden></div>
+    <aside id="g-card" hidden></aside>
     <div class="float bottom"><div id="legend"></div><span id="graph-count"></span></div>
   </section>
+
+  <!-- money -->
+  <section id="money-view"></section>
 
   <!-- home -->
   <section id="home-view">
