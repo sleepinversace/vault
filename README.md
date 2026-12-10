@@ -9,7 +9,7 @@ Your notes, connected. A notes app that runs in the browser and installs as an a
 - Works offline: notes are kept on the device, changes sync when you're back online
 - Money: a personal finance dashboard built from your bank statements
 - "Mentioned in" list under each note, `#tags`, tick boxes, coloured boxes, highlights
-- Home screen with your recently touched notes, and a Today note for each day
+- Home screen with your recently touched notes
 - Import an Obsidian vault (or loose `.md` files); download everything as a `.zip`
 
 ## Writing

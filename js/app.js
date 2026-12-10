@@ -384,16 +384,6 @@ async function newNote(folder) {
   location.hash = '#/' + encodeURIComponent(path);
 }
 
-async function openToday() {
-  const t = today();
-  let p = resolve(t);
-  if (!p) {
-    const folder = allFolders().find(f => /daily|journal/i.test(f)) ?? '';
-    p = await createNote(t, folder, `## ${new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}\n\n- [ ] \n`);
-  }
-  location.hash = '#/' + encodeURIComponent(p);
-}
-
 async function followLink(target) {
   await flushSave();
   let p = resolve(target);
@@ -688,7 +678,6 @@ function wire() {
   $('#find').onclick = () => openPalette();
   $('#m-notes').onclick = () => { location.hash = ''; };
   $('#m-graph').onclick = () => { location.hash = state.view === 'graph' && state.current ? '#/' + encodeURIComponent(state.current) : '#graph'; };
-  $('#m-today').onclick = openToday;
   $('#m-money').onclick = () => { location.hash = '#money'; };
   $('#home-new').onclick = () => newNote('');
   $('#home-graph').onclick = () => { location.hash = '#graph'; };

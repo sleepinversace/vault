@@ -1,6 +1,6 @@
 // Offline-first: every file the app needs is cached on install.
 // Bump VERSION when files change so devices pick up the update.
-const VERSION = 'vault-v11';
+const VERSION = 'vault-v12';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/store.js', 'js/md.js', 'js/graph.js', 'js/paths.js', 'js/editor.js', 'js/money.js', 'js/statement.js', 'js/offline.js',

@@ -144,7 +144,7 @@ body[data-view="signin"] #rail, body[data-view="loading"] #rail { display: none 
 .find:hover { border-color: var(--line-2); color: var(--soft); }
 .find span { flex: 1; }
 .find svg { width: 16px; height: 16px; }
-.modes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 10px 0 8px; }
+.modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 10px 0 8px; }
 .mode { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 9px 0 7px; border: 1px solid transparent; border-radius: 11px; background: none; color: var(--muted); font-size: 12px; font-weight: 500; transition: all .15s; }
 .mode:hover { background: var(--hover); color: var(--text); }
 .mode.on { background: var(--ember-soft); color: var(--ember); border-color: var(--ember-soft); }
