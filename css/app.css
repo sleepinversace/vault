@@ -272,3 +272,32 @@ dialog::backdrop { background: rgba(20, 20, 19, .35); backdrop-filter: blur(2px)
   .g-search { width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* ---------- Obsidian callouts & highlights ---------- */
+.prose mark { background: color-mix(in srgb, #F2C94C 45%, transparent); color: inherit; border-radius: 3px; padding: 0 2px; }
+.prose .callout { --cc: #6B8AFD; margin: 1em 0; border-left: 3px solid var(--cc); border-radius: 8px; background: color-mix(in srgb, var(--cc) 9%, transparent); padding: 10px 14px; }
+.prose .callout-head, .prose .callout summary { font-weight: 600; color: var(--cc); display: flex; align-items: center; gap: 8px; }
+.prose .callout summary { cursor: pointer; list-style: none; }
+.prose .callout summary::-webkit-details-marker { display: none; }
+.prose .callout summary::after { content: "›"; transition: transform .15s; }
+.prose .callout[open] summary::after { transform: rotate(90deg); }
+.prose .callout-head::before, .prose .callout summary::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--cc); flex: none; }
+.prose .callout-body > :first-child { margin-top: 6px; }
+.prose .callout-body > :last-child { margin-bottom: 0; }
+.prose .callout-body:empty { display: none; }
+.prose .callout[data-kind="info"]     { --cc: #3E9BD6; }
+.prose .callout[data-kind="abstract"] { --cc: #2BB0A6; }
+.prose .callout[data-kind="tip"]      { --cc: #20A88A; }
+.prose .callout[data-kind="success"]  { --cc: #3FA34D; }
+.prose .callout[data-kind="question"] { --cc: #D89A2B; }
+.prose .callout[data-kind="warning"]  { --cc: #E07B28; }
+.prose .callout[data-kind="danger"]   { --cc: #D9534F; }
+.prose .callout[data-kind="example"]  { --cc: #8E6BD8; }
+.prose .callout[data-kind="quote"]    { --cc: #8A8578; }
+
+/* ---------- right-click menu ---------- */
+.ctx { position: fixed; z-index: 50; min-width: 180px; padding: 5px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); box-shadow: 0 10px 30px rgb(0 0 0 / .18); }
+.ctx button { display: block; width: 100%; text-align: left; padding: 7px 10px; border: 0; border-radius: 6px; background: none; font-size: 14px; cursor: pointer; }
+.ctx button:hover, .ctx button:focus-visible { background: var(--accent-soft); outline: 0; }
+.ctx button.danger { color: #C0453A; }
+.ctx hr { border: 0; border-top: 1px solid var(--line); margin: 4px 2px; }

@@ -176,6 +176,96 @@ function renderSearch(q, tree) {
   }
 }
 
+// ---------- right-click menu (sidebar) ----------
+function closeMenu() { document.querySelector('.ctx')?.remove(); }
+
+function showMenu(x, y, items) {
+  closeMenu();
+  const menu = el('div', { class: 'ctx', role: 'menu' }, items.map(it => it === '-' ? el('hr') :
+    el('button', { role: 'menuitem', class: it.danger ? 'danger' : '', onclick: () => { closeMenu(); it.run(); } }, it.label)));
+  document.body.append(menu);
+  const r = menu.getBoundingClientRect();
+  menu.style.left = Math.min(x, innerWidth - r.width - 8) + 'px';
+  menu.style.top = Math.min(y, innerHeight - r.height - 8) + 'px';
+  menu.querySelector('button')?.focus();
+}
+
+const allFolders = () => {
+  const f = new Set(state.folders);
+  for (const p of state.notes.keys()) { let d = folderOf(p); while (d) { f.add(d); d = folderOf(d); } }
+  return [...f].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+};
+
+async function moveNote(path) {
+  const options = ['', ...allFolders()].filter(f => f !== folderOf(path));
+  const list = options.map((f, i) => `${i + 1}. ${f || '(top level)'}`).join('\n');
+  const pick = prompt(`Move "${titleOf(path)}" to which folder? Type its number.\n\n${list}`);
+  const f = options[+pick - 1];
+  if (pick == null || f === undefined) return;
+  await flushSave();
+  await renameNote(path, titleOf(path), f);
+  if (state.current) renderFolderPicker();
+  toast(`Moved to ${f || 'top level'}`);
+}
+
+async function renameFolder(folder) {
+  const name = prompt('Rename folder:', folder);
+  const clean = name?.split('/').map(cleanTitle).filter(Boolean).join('/');
+  if (!clean || clean === folder) return;
+  if (allFolders().includes(clean)) { toast(`"${clean}" already exists`); return; }
+  await flushSave();
+  const inside = [...state.notes.keys()].filter(p => p.startsWith(folder + '/'));
+  for (const p of inside) await renameNote(p, titleOf(p), clean + folderOf(p).slice(folder.length));
+  for (const f of [...state.folders].filter(f => f === folder || f.startsWith(folder + '/'))) {
+    const nf = clean + f.slice(folder.length);
+    await state.store.addFolder(nf); state.folders.add(nf); state.folders.delete(f);
+  }
+  try { await state.store.removeFolder(folder); } catch {}
+  renderTree();
+  toast(`Renamed to ${clean}`);
+}
+
+async function deleteFolder(folder) {
+  const inside = [...state.notes.keys()].filter(p => p.startsWith(folder + '/'));
+  const msg = inside.length
+    ? `Delete the folder "${folder}" and the ${inside.length} note${inside.length > 1 ? 's' : ''} inside it? This cannot be undone.`
+    : `Delete the empty folder "${folder}"?`;
+  if (!confirm(msg)) return;
+  for (const p of inside) await deleteNote(p);
+  for (const f of [...state.folders]) if (f === folder || f.startsWith(folder + '/')) state.folders.delete(f);
+  try { await state.store.removeFolder(folder); } catch (e) { console.error(e); }
+  renderTree();
+  toast(`Deleted ${folder}`);
+}
+
+function treeMenu(e) {
+  const note = e.target.closest('a.row'), folderRow = e.target.closest('.folder-row');
+  if (!note && !folderRow) return;
+  e.preventDefault();
+  if (note) {
+    const path = decodeURIComponent(note.getAttribute('href').slice(2));
+    showMenu(e.clientX, e.clientY, [
+      { label: 'Open', run: () => { location.hash = '#/' + encodeURIComponent(path); } },
+      { label: 'Rename…', run: async () => { const t = prompt('Rename note:', titleOf(path)); if (t) { await flushSave(); await renameNote(path, t); if (state.current) $('#title').value = titleOf(state.current); } } },
+      { label: 'Move to folder…', run: () => moveNote(path) },
+      '-',
+      { label: 'Delete', danger: true, run: async () => { if (confirm(`Delete "${titleOf(path)}"? This cannot be undone.`)) await deleteNote(path); } },
+    ]);
+  } else {
+    const folder = folderRow.title;
+    showMenu(e.clientX, e.clientY, [
+      { label: 'New note here', run: () => newNote(folder) },
+      { label: 'New subfolder…', run: async () => {
+        const n = prompt(`New folder inside "${folder}":`)?.split('/').map(cleanTitle).filter(Boolean).join('/');
+        if (n) { await state.store.addFolder(folder + '/' + n); state.folders.add(folder + '/' + n); state.collapsed.delete(folder); renderTree(); }
+      } },
+      { label: 'Rename…', run: () => renameFolder(folder) },
+      '-',
+      { label: 'Delete folder', danger: true, run: () => deleteFolder(folder) },
+    ]);
+  }
+}
+
 // ---------- note view ----------
 const editor = () => $('#editor');
 
@@ -570,6 +660,11 @@ function wire() {
   $('#menu').onclick = () => document.body.classList.toggle('side-open');
   $('#scrim').onclick = () => document.body.classList.remove('side-open');
   $('#search').oninput = renderTree;
+  $('#tree').addEventListener('contextmenu', treeMenu);
+  document.addEventListener('pointerdown', e => { if (!e.target.closest('.ctx')) closeMenu(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu(); });
+  addEventListener('blur', closeMenu);
+  $('#tree').addEventListener('scroll', closeMenu);
   $('#search').onkeydown = async e => {
     if (e.key === 'Enter') {
       const q = e.target.value.trim();

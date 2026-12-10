@@ -4,7 +4,7 @@ import DOMPurify from '../vendor/purify.js';
 
 const esc = s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-export const stripFrontMatter = s => s.replace(/^---\n[\s\S]*?\n---\n?/, '');
+export const stripFrontMatter = s => s.replace(/^---\r?\n[\s\S]*?\r?\n---[ \t]*(\r?\n|$)/, '');
 
 // Remove code so links/tags inside code are not counted.
 const stripCode = s => s.replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]*`/g, '');
@@ -23,6 +23,17 @@ export function parseTags(content) {
   }
   return [...out];
 }
+
+// Obsidian %%comments%% are hidden when reading (code blocks are left alone).
+const stripComments = s => s.replace(/(```[\s\S]*?```|`[^`\n]*`)|%%[\s\S]*?%%/g, (all, code) => code || '');
+
+// Obsidian callout types (and their aliases) grouped by colour.
+const CALLOUT_KIND = {};
+for (const [kind, names] of Object.entries({
+  note: 'note', info: 'info todo', abstract: 'abstract summary tldr', tip: 'tip hint important',
+  success: 'success check done', question: 'question help faq', warning: 'warning caution attention',
+  danger: 'failure fail missing danger error bug', example: 'example', quote: 'quote cite',
+})) for (const n of names.split(' ')) CALLOUT_KIND[n] = kind;
 
 export function makeRenderer(resolve) {
   // resolve(title) -> path or null
@@ -43,6 +54,16 @@ export function makeRenderer(resolve) {
         },
       },
       {
+        // Obsidian ==highlight==
+        name: 'highlight', level: 'inline',
+        start: src => src.match(/==[^=\s]/)?.index,
+        tokenizer(src) {
+          const m = /^==([^=\n](?:[^\n]*?[^=\s])?)==/.exec(src);
+          if (m) return { type: 'highlight', raw: m[0], tokens: this.lexer.inlineTokens(m[1]) };
+        },
+        renderer(t) { return `<mark>${this.parser.parseInline(t.tokens)}</mark>`; },
+      },
+      {
         name: 'tag', level: 'inline',
         start: src => { const m = src.match(/(^|\s)#[\p{L}_]/u); return m ? m.index + m[1].length : undefined; },
         tokenizer(src) {
@@ -56,12 +77,28 @@ export function makeRenderer(resolve) {
       checkbox({ checked }) {
         return `<input type="checkbox" class="task" data-i="${taskIndex++}"${checked ? ' checked' : ''}> `;
       },
+      // Obsidian callouts: > [!tip] Optional title   (add + or - after ] to make it foldable)
+      blockquote({ tokens }) {
+        const body = this.parser.parse(tokens);
+        const m = /^<p>\[!([\w-]+)\]([+-]?)[ \t]*([^\n]*?)[ \t]*(?:<br>\n?|\n|(<\/p>))/.exec(body);
+        if (!m) return `<blockquote>\n${body}</blockquote>\n`;
+        const type = m[1].toLowerCase(), fold = m[2];
+        const title = m[3].trim() || type[0].toUpperCase() + type.slice(1);
+        let rest = body.slice(m[0].length);
+        rest = m[4] ? rest : '<p>' + rest;
+        rest = rest.replace(/^<p>\s*<\/p>\n?/, '');
+        const kind = CALLOUT_KIND[type] || 'note';
+        const head = `<span class="callout-title">${title}</span>`;
+        return fold
+          ? `<details class="callout" data-kind="${kind}"${fold === '+' ? ' open' : ''}><summary>${head}</summary><div class="callout-body">${rest}</div></details>\n`
+          : `<div class="callout" data-kind="${kind}"><div class="callout-head">${head}</div><div class="callout-body">${rest}</div></div>\n`;
+      },
     },
   });
   return content => {
     taskIndex = 0;
-    const html = marked.parse(stripFrontMatter(content));
-    return DOMPurify.sanitize(html, { ADD_ATTR: ['data-target', 'data-tag', 'data-i'] });
+    const html = marked.parse(stripComments(stripFrontMatter(content)));
+    return DOMPurify.sanitize(html, { ADD_ATTR: ['data-target', 'data-tag', 'data-i', 'data-kind'] });
   };
 }
 
