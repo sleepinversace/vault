@@ -1,7 +1,6 @@
 import { loadStore, useFolder, useBrowser, useSupabase, supabaseConfig, BrowserStore, FolderStore, SupabaseStore, meta, zip } from './store.js';
 import { makeRenderer, parseLinks, parseTags, toggleTask } from './md.js';
 import { createGraph, PALETTE } from './graph.js';
-import { SEED } from './seed.js';
 
 const $ = s => document.querySelector(s);
 const el = (tag, attrs = {}, ...kids) => {
@@ -791,13 +790,6 @@ async function boot() {
   }
   state.notes = new Map(notes.map(n => [n.path, n]));
   state.folders = new Set(folders);
-
-  if (!state.notes.size && state.store.kind === 'browser' && !(await meta.get('seeded'))) {
-    for (const f of SEED.folders) { await state.store.addFolder(f); state.folders.add(f); }
-    for (const [path, content] of Object.entries(SEED.notes)) await saveNote({ path, content });
-    await meta.set('seeded', true);
-    if (!location.hash) location.hash = '#/' + encodeURIComponent('00-Inbox/Welcome.md');
-  }
   reindex(); renderTree(); route();
 }
 

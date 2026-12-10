@@ -66,7 +66,6 @@ js/app.js             UI, editor, search, routing
 js/graph.js           graph view
 js/store.js           storage (browser, folder or Supabase) and zip export
 js/md.js              markdown, wikilinks, tags, tasks
-js/seed.js            starter notes on first run
 supabase.sql          tables and privacy rules for Supabase
 sw.js                 offline cache
 vendor/               marked (MIT), DOMPurify (Apache-2.0/MPL-2.0)
